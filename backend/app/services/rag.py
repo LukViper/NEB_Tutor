@@ -221,6 +221,8 @@ def retrieve_passages(
     chapter_title_en: str | None = None,
     chapter_title_ne: str | None = None,
     subject_name: str | None = None,
+    page_start: int | None = None,
+    page_end: int | None = None,
 ) -> list[dict[str, Any]]:
     """Retrieve textbook passages.
 
@@ -265,12 +267,16 @@ def retrieve_passages(
         if results:
             break
 
-    if not results and db is not None and (chapter_id or topic_id or subject_id):
+    results = filter_passages_to_pages(results, page_start=page_start, page_end=page_end)
+
+    if (not results) and db is not None and (chapter_id or topic_id or subject_id or page_start):
         results = get_db_chunks_for_chapter(
             db,
             chapter_id=chapter_id,
             topic_id=topic_id,
             subject_id=subject_id,
+            page_start=page_start,
+            page_end=page_end,
             limit=max(k, 12),
         )
 
@@ -278,6 +284,7 @@ def retrieve_passages(
         results = _filter_verified(store.search(expanded, top_k=k), verified_only=verified_only)
         if not results:
             results = _lexical_fallback(expanded, top_k=k, filters=None, verified_only=verified_only)
+        results = filter_passages_to_pages(results, page_start=page_start, page_end=page_end)
     return results
 
 

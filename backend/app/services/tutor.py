@@ -388,10 +388,14 @@ async def handle_tutor_message(
         )
 
     chapter_ne = None
+    page_start = None
+    page_end = None
     if chapter_id:
         chapter_obj = db.get(Chapter, chapter_id)
         if chapter_obj:
             chapter_ne = chapter_obj.title_ne
+            page_start = chapter_obj.page_start
+            page_end = chapter_obj.page_end
 
     passages = retrieve_passages(
         message,
@@ -404,6 +408,8 @@ async def handle_tutor_message(
         chapter_title_en=chapter_name,
         chapter_title_ne=chapter_ne,
         subject_name=subject_name,
+        page_start=page_start,
+        page_end=page_end,
     )
     if topic_id:
         from app.services.rag import _tokenize
