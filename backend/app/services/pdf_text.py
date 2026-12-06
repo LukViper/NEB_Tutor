@@ -203,11 +203,47 @@ def _parse_english_unit_toc(raw: str, *, min_entries: int = 1) -> list[dict[str,
 
 
 def _parse_social_toc(raw: str) -> list[dict[str, Any]]:
+    """Prefer Social Studies *units* (cleaner English mapping) over every lesson."""
+    # Unit rows may be:
+    #   PsfO Ps\n title \n!—@)
+    #   PsfO cf7 \t title \t\n@!$—@%$
+    unit = re.compile(
+        r"(?ms)PsfO[^\n]*?(?:\n|\t)+\s*([^\n\t]{3,100}?)\s*(?:\n|\t)+"
+        r"([!@#$%^&*()0-9१-९]{1,3})\s*[—\-–]\s*([!@#$%^&*()0-9१-९]{1,3})"
+    )
+    entries: list[dict[str, Any]] = []
+    for match in unit.finditer(raw):
+        start = _normalize_digits(match.group(2))
+        end = _normalize_digits(match.group(3))
+        if not start or not end:
+            continue
+        raw_title = match.group(1).strip()
+        if "ljifoj:t" in raw_title or raw_title.startswith("kf7"):
+            continue
+        uni_title = _preeti_to_unicode(raw_title)
+        if "विषयवस्तु" in uni_title:
+            continue
+        title = _english_parenthetical(raw_title) or uni_title
+        title = re.sub(r"\s+", " ", title).strip()
+        if len(title) < 2:
+            continue
+        entries.append(
+            {
+                "number": len(entries) + 1,
+                "title": title[:200],
+                "page_start": int(start),
+                "page_end": int(end),
+            }
+        )
+    if len(entries) >= 3:
+        return _finalize_page_ends(entries)
+
+    # Fallback: individual पाठ lessons
     social = re.compile(
         r"(?ms)(?:kf7|पाठ)\s*([!@#$%^&*()0-9१-९]{1,2})\s*\n?([^\n]{3,80}?)\s*\n\s*"
         r"([!@#$%^&*()0-9१-९]{1,3})(?:\s|\n|$)"
     )
-    entries: list[dict[str, Any]] = []
+    entries = []
     for match in social.finditer(raw):
         num = _normalize_digits(match.group(1))
         page = _normalize_digits(match.group(3))
@@ -392,11 +428,23 @@ def detect_chapters(pages: list[tuple[int, str]], file_path: Path | None = None)
         toc = _find_toc_page(raw_pages)
         if toc:
             toc_page = toc[0]
+            # Social Studies: concatenate TOC pages so all units are visible at once
+            if toc[1].count("PsfO") >= 3 or toc[1].count("kf7") >= 5:
+                social_blob = "\n".join(
+                    raw for page_num, raw in raw_pages if toc_page <= page_num <= toc_page + 4
+                )
+                social_units = _parse_social_toc(social_blob)
+                if len(social_units) >= 3:
+                    toc_entries = social_units
+
             # Parse the primary TOC page first (Science/Math/Nepali/Accounting)
-            toc_entries = _parse_toc_entries_from_raw(toc[1])
+            if not toc_entries:
+                toc_entries = _parse_toc_entries_from_raw(toc[1])
             # Multi-page TOCs (English / Social): merge subsequent pages without
             # concatenating (avoids PDF running headers becoming fake page numbers)
-            if len(toc_entries) < 8 or "English 10" in toc[1] or toc[1].count("kf7") >= 3:
+            if len(toc_entries) < 8 or "English 10" in toc[1] or (
+                toc[1].count("kf7") >= 3 and len(toc_entries) > 15
+            ):
                 merged: list[dict[str, Any]] = list(toc_entries)
                 seen = {(e.get("title"), e["page_start"]) for e in merged}
                 for page_num, raw2 in raw_pages:

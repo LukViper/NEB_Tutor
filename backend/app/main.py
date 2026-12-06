@@ -20,7 +20,6 @@ from app.api.routers import (
 )
 from app.config import get_settings
 from app.db.session import SessionLocal, init_db
-from app.models import CurriculumDocument
 from app.services.curriculum import import_official_grade10_from_disk, seed_sample_curriculum
 from app.services.progress import ensure_default_student
 
@@ -31,16 +30,8 @@ logger = logging.getLogger("neb_tutor")
 def _import_official_books_background() -> None:
     db = SessionLocal()
     try:
-        has_official = (
-            db.query(CurriculumDocument)
-            .filter(CurriculumDocument.is_sample.is_(False))
-            .first()
-            is not None
-        )
-        if has_official:
-            logger.info("Official CDC textbooks already present; skip background import")
-            return
-        logger.info("Importing bundled CDC Grade 10 PDFs in background…")
+        # Safe to call repeatedly: refreshes only when extraction/titles need upgrade
+        logger.info("Checking / importing bundled CDC Grade 10 PDFs…")
         result = import_official_grade10_from_disk(db)
         logger.info("Official textbook import finished: %s", result)
     except Exception:  # noqa: BLE001

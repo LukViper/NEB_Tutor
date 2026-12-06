@@ -20,6 +20,7 @@ from app.models import (
     Topic,
 )
 from app.services.embeddings import get_vector_store
+from app.services.chapter_i18n import localize_title, looks_devanagari
 from app.services.pdf_text import (
     detect_chapters,
     extract_pdf_pages,
@@ -102,8 +103,10 @@ def import_document(
     if auto_organize and subject_id:
         detected = detect_chapters(pages, file_path=file_path if file_path.suffix.lower() == ".pdf" else None)
         subject = db.get(Subject, subject_id)
+        subject_code = subject.code if subject else ""
         for item in detected:
             refs = page_ref_label(item.get("page_start"), item.get("page_end"))
+            title_en, title_ne = localize_title(subject_code, item["number"], item["title"])
             existing = (
                 db.query(Chapter)
                 .filter(Chapter.subject_id == subject_id, Chapter.number == item["number"])
@@ -112,7 +115,9 @@ def import_document(
             if existing:
                 chapter = existing
                 # Refresh metadata when re-importing with better extraction
-                chapter.title_en = item["title"] or chapter.title_en
+                chapter.title_en = title_en or chapter.title_en
+                if title_ne:
+                    chapter.title_ne = title_ne
                 chapter.page_start = item.get("page_start") or chapter.page_start
                 chapter.page_end = item.get("page_end") or chapter.page_end
                 topic = (
@@ -126,14 +131,16 @@ def import_document(
                         topic.textbook_page_refs = refs
                     if verify:
                         topic.content_status = DocumentVerification.VERIFIED.value
-                    if topic.title_en.endswith("Textbook") or "Full Textbook" in (chapter.title_en or ""):
-                        topic.title_en = f"{item['title']} — Overview"
+                    topic.title_en = f"{title_en} — Overview"
+                    if title_ne:
+                        topic.title_ne = title_ne
                 else:
                     db.add(
                         Topic(
                             chapter_id=chapter.id,
                             slug=f"ch{item['number']}-overview",
-                            title_en=f"{item['title']} — Overview",
+                            title_en=f"{title_en} — Overview",
+                            title_ne=title_ne,
                             textbook_page_refs=refs,
                             content_status=(
                                 DocumentVerification.VERIFIED.value
@@ -147,7 +154,8 @@ def import_document(
                 chapter = Chapter(
                     subject_id=subject_id,
                     number=item["number"],
-                    title_en=item["title"],
+                    title_en=title_en,
+                    title_ne=title_ne,
                     page_start=item.get("page_start"),
                     page_end=item.get("page_end"),
                     sort_order=item["number"],
@@ -158,7 +166,8 @@ def import_document(
                     Topic(
                         chapter_id=chapter.id,
                         slug=f"ch{item['number']}-overview",
-                        title_en=f"{item['title']} — Overview",
+                        title_en=f"{title_en} — Overview",
+                        title_ne=title_ne,
                         textbook_page_refs=refs,
                         content_status=(
                             DocumentVerification.VERIFIED.value
@@ -632,11 +641,20 @@ def curriculum_grade10_dir() -> Path:
 
 def _subject_needs_reextract(db: Session, subject_id: int) -> bool:
     """True when chapters are still a single Full Textbook shell or topics lack page refs."""
+    subject = db.get(Subject, subject_id)
     chapters = db.query(Chapter).filter(Chapter.subject_id == subject_id).all()
     if not chapters:
         return True
     if len(chapters) == 1 and "Full Textbook" in (chapters[0].title_en or ""):
         return True
+    # Social was previously split into every lesson; prefer unit-level English chapters
+    if subject and subject.code == "SOC" and len(chapters) > 15:
+        return True
+    # Nepali-only display titles for subjects that have official English CDC names
+    if subject and subject.code in {"SCI", "ACCOUNT", "SOC"}:
+        nepali_titles = sum(1 for c in chapters if looks_devanagari(c.title_en))
+        if nepali_titles >= max(1, len(chapters) // 2):
+            return True
     topics = (
         db.query(Topic)
         .join(Chapter, Topic.chapter_id == Chapter.id)
@@ -647,6 +665,30 @@ def _subject_needs_reextract(db: Session, subject_id: int) -> bool:
         return True
     missing_refs = sum(1 for t in topics if not t.textbook_page_refs)
     return missing_refs >= max(1, len(topics) // 2)
+
+
+def apply_english_chapter_titles(db: Session) -> dict[str, int]:
+    """Rename chapter/topic display titles to official English where mapped (no re-embed)."""
+    updated = 0
+    for subject in db.query(Subject).filter(Subject.code.in_(["SCI", "ACCOUNT", "SOC", "MATH"])).all():
+        for chapter in db.query(Chapter).filter(Chapter.subject_id == subject.id).all():
+            title_en, title_ne = localize_title(subject.code, chapter.number, chapter.title_en or "")
+            # Keep existing Nepali if we already have it
+            if looks_devanagari(chapter.title_en) and not title_ne:
+                title_ne = chapter.title_en
+            if title_en and title_en != chapter.title_en:
+                chapter.title_en = title_en
+                if title_ne:
+                    chapter.title_ne = title_ne
+                for topic in db.query(Topic).filter(Topic.chapter_id == chapter.id).all():
+                    if topic.title_en.endswith("— Overview") or topic.title_en.endswith("- Overview") or looks_devanagari(topic.title_en):
+                        topic.title_en = f"{title_en} — Overview"
+                    if title_ne:
+                        topic.title_ne = title_ne
+                updated += 1
+    if updated:
+        db.commit()
+    return {"updated_chapters": updated}
 
 
 def _purge_subject_curriculum(db: Session, subject_id: int) -> None:
