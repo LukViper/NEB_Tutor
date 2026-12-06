@@ -145,6 +145,8 @@ def get_db_chunks_for_chapter(
     chapter_id: int | None = None,
     topic_id: int | None = None,
     subject_id: int | None = None,
+    page_start: int | None = None,
+    page_end: int | None = None,
     limit: int = 16,
 ) -> list[dict[str, Any]]:
     """Direct DB fallback when vector search misses bilingual queries."""
@@ -164,8 +166,46 @@ def get_db_chunks_for_chapter(
         q = q.filter(DocumentChunk.subject_id == subject_id)
     else:
         return []
+    if page_start is not None:
+        q = q.filter(DocumentChunk.page_number >= page_start)
+    if page_end is not None:
+        q = q.filter(DocumentChunk.page_number <= page_end)
     rows = q.order_by(DocumentChunk.page_number.asc().nulls_last(), DocumentChunk.id).limit(limit).all()
-    return [_chunk_to_passage(r) for r in rows if (r.content or "").strip()]
+    passages = [_chunk_to_passage(r) for r in rows if (r.content or "").strip()]
+    # If chapter_id tagging drifted, fall back to page-window within subject
+    if not passages and subject_id and page_start is not None:
+        q2 = (
+            db.query(DocumentChunk)
+            .join(CurriculumDocument, DocumentChunk.document_id == CurriculumDocument.id)
+            .filter(
+                CurriculumDocument.verification_status == DocumentVerification.VERIFIED.value,
+                CurriculumDocument.is_sample.is_(False),
+                DocumentChunk.subject_id == subject_id,
+                DocumentChunk.page_number >= page_start,
+            )
+        )
+        if page_end is not None:
+            q2 = q2.filter(DocumentChunk.page_number <= page_end)
+        rows = q2.order_by(DocumentChunk.page_number.asc().nulls_last(), DocumentChunk.id).limit(limit).all()
+        passages = [_chunk_to_passage(r) for r in rows if (r.content or "").strip()]
+    return passages
+
+
+def filter_passages_to_pages(
+    passages: list[dict[str, Any]],
+    *,
+    page_start: int | None,
+    page_end: int | None,
+) -> list[dict[str, Any]]:
+    if page_start is None:
+        return passages
+    end = page_end or 10**9
+    in_range = [
+        p
+        for p in passages
+        if isinstance(p.get("page_number"), int) and page_start <= int(p["page_number"]) <= end
+    ]
+    return in_range or passages
 
 
 def retrieve_passages(
@@ -252,6 +292,8 @@ def chapter_passages_for_practice(
     chapter_title_en: str | None = None,
     chapter_title_ne: str | None = None,
     subject_name: str | None = None,
+    page_start: int | None = None,
+    page_end: int | None = None,
 ) -> list[dict[str, Any]]:
     """Pull a richer set of chapter/subject passages for question writing."""
     passages = retrieve_passages(
@@ -267,12 +309,15 @@ def chapter_passages_for_practice(
         chapter_title_ne=chapter_title_ne,
         subject_name=subject_name,
     )
-    if len(passages) < 4 and db is not None:
+    passages = filter_passages_to_pages(passages, page_start=page_start, page_end=page_end)
+    if db is not None:
         extra = get_db_chunks_for_chapter(
             db,
             chapter_id=chapter_id,
             topic_id=topic_id,
             subject_id=subject_id,
+            page_start=page_start,
+            page_end=page_end,
             limit=top_k,
         )
         seen = {(p.get("chunk_id"), p.get("page_number"), (p.get("content") or "")[:40]) for p in passages}
@@ -281,6 +326,7 @@ def chapter_passages_for_practice(
             if key not in seen:
                 passages.append(p)
                 seen.add(key)
+        passages = filter_passages_to_pages(passages, page_start=page_start, page_end=page_end)
     return passages[:top_k]
 
 

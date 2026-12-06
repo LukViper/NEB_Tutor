@@ -335,6 +335,10 @@ def _question_bank_for_topic(topic: Topic) -> dict[str, list[tuple[str, float, l
 
 def _snippet_prompt(content: str, max_len: int = 140) -> str:
     text = re.sub(r"\s+", " ", (content or "").strip())
+    # Drop repeated textbook running headers
+    text = re.sub(r"विज्ञान तथा प्रविधि\s*:\s*कक्षा\s*१०\s*", "", text)
+    text = re.sub(r"Science and Technology[^\n]{0,40}", "", text, flags=re.I)
+    text = re.sub(r"\s+", " ", text).strip(" .")
     if len(text) <= max_len:
         return text
     return text[: max_len - 1].rstrip() + "…"
@@ -536,6 +540,8 @@ async def create_assessment(
         chapter_title_en=clean_title,
         chapter_title_ne=chapter.title_ne if chapter else None,
         subject_name=subject_name,
+        page_start=chapter.page_start if chapter else None,
+        page_end=chapter.page_end if chapter else None,
     )
     if topic and topic.definitions:
         passages = [
