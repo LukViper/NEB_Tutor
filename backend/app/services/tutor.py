@@ -38,7 +38,40 @@ STRICT RULES:
 5. For exam prep, mention keywords, structure, and what earns marks — without inventing official schemes.
 6. Never dump long textbook paragraphs. Explain briefly, then check understanding.
 7. Label AI marks as estimated only when scoring.
+8. Greetings / "who are you" / help requests are allowed without CONTEXT. Be brief and invite a Grade 10 topic.
 """
+
+
+_GREETING_RE = re.compile(
+    r"^\s*("
+    r"hi+|hello+|hey+|namaste|namaskar|good\s*(morning|afternoon|evening)|"
+    r"how\s+are\s+you|what'?s\s+up|yo+|hola|"
+    r"who\s+are\s+you|what\s+can\s+you\s+do|help|start|thanks|thank\s+you|"
+    r"नमस्ते|नमस्कार"
+    r")[\s!?.]*$",
+    re.IGNORECASE,
+)
+
+
+def _is_greeting_or_meta(message: str) -> bool:
+    text = (message or "").strip()
+    if not text or len(text) > 80:
+        return False
+    return bool(_GREETING_RE.match(text))
+
+
+def _greeting_reply(language: str) -> str:
+    if (language or "en").lower().startswith("ne"):
+        return (
+            "नमस्ते! म तपाईंको NEB कक्षा १० (SEE) ट्युटर हुँ। "
+            "अंग्रेजी, नेपाली, गणित, विज्ञान, सामाजिक, ऐच्छिक गणित वा लेखाबाट "
+            "कुनै विषय/पाठ सोध्नुहोस् — म स्वीकृत पाठ्यपुस्तकबाट मात्र सिकाउँछु।"
+        )
+    return (
+        "Hi! I'm your NEB Grade 10 (SEE) tutor. "
+        "Ask about English, Nepali, Math, Science, Social, Optional Math, or Account — "
+        "I'll teach only from the approved textbooks. What topic should we start with?"
+    )
 
 PHASE_ORDER = [
     TeachingPhase.UNDERSTAND.value,
@@ -188,6 +221,35 @@ async def handle_tutor_message(
     db.add(student_msg)
     db.commit()
 
+    if _is_greeting_or_meta(message):
+        reply = _greeting_reply(language)
+        used_live = False
+        refusal = False
+        grounded = True
+        sources: list[SourceReference] = []
+        new_phase = TeachingPhase.UNDERSTAND.value
+        tutor_msg = ConversationMessage(
+            session_id=session.id,
+            role="tutor",
+            content=reply,
+            teaching_phase=new_phase,
+            sources_json="[]",
+            metadata_json=json.dumps({"used_live_model": False, "grounded": True, "greeting": True}),
+        )
+        db.add(tutor_msg)
+        session.teaching_phase = new_phase
+        session.last_interaction_at = datetime.utcnow()
+        db.commit()
+        return TutorMessageResponse(
+            session_id=session.id,
+            reply=reply,
+            teaching_phase=new_phase,
+            sources=[],
+            grounded=True,
+            refusal=False,
+            follow_up_question="What Grade 10 topic should we study?",
+        )
+
     passages = retrieve_passages(
         message,
         subject_id=subject_id,
@@ -226,7 +288,11 @@ async def handle_tutor_message(
     sources = to_source_refs(passages) if grounded else []
 
     if not grounded:
-        reply = REFUSAL_MESSAGE
+        reply = (
+            f"{REFUSAL_MESSAGE}\n\n"
+            "Try asking a Grade 10 textbook question, e.g. "
+            "“What is photosynthesis?”, “Explain Newton’s first law”, or pick a subject first."
+        )
         used_live = False
         refusal = True
     else:
