@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app.models import (
     ConversationMessage,
     LearningSession,
+    Subject,
     TeachingPhase,
     Topic,
     TopicProgress,
@@ -134,6 +135,10 @@ def get_or_create_session(
         topic = db.get(Topic, topic_id)
         if topic:
             title = topic.title_en
+    elif subject_id:
+        subject = db.get(Subject, subject_id)
+        if subject:
+            title = f"{subject.name_en} tutoring"
     session = LearningSession(
         student_id=student_id,
         subject_id=subject_id,

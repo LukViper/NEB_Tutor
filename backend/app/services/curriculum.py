@@ -8,7 +8,6 @@ import shutil
 from pathlib import Path
 from typing import Any
 
-from pypdf import PdfReader
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
@@ -21,24 +20,13 @@ from app.models import (
     Topic,
 )
 from app.services.embeddings import get_vector_store
+from app.services.pdf_text import (
+    detect_chapters,
+    extract_pdf_pages,
+    page_ref_label,
+)
 
 logger = logging.getLogger(__name__)
-
-CHAPTER_PATTERNS = [
-    re.compile(r"(?im)^\s*chapter\s+(\d+)[:.\s\-]+(.+)$"),
-    re.compile(r"(?im)^\s*unit\s+(\d+)[:.\s\-]+(.+)$"),
-    re.compile(r"(?im)^\s*अध्याय\s+(\d+)[:.\s\-]+(.+)$"),
-]
-
-
-def extract_pdf_pages(file_path: Path) -> list[tuple[int, str]]:
-    """Return list of (1-based page number, text)."""
-    reader = PdfReader(str(file_path))
-    pages: list[tuple[int, str]] = []
-    for i, page in enumerate(reader.pages):
-        text = page.extract_text() or ""
-        pages.append((i + 1, text.strip()))
-    return pages
 
 
 def chunk_text(text: str, chunk_size: int | None = None, overlap: int | None = None) -> list[str]:
@@ -59,35 +47,6 @@ def chunk_text(text: str, chunk_size: int | None = None, overlap: int | None = N
             break
         start = max(end - ov, start + 1)
     return chunks
-
-
-def detect_chapters(pages: list[tuple[int, str]]) -> list[dict[str, Any]]:
-    """Heuristic chapter detection from page text."""
-    found: list[dict[str, Any]] = []
-    for page_num, text in pages:
-        for line in text.splitlines():
-            for pattern in CHAPTER_PATTERNS:
-                match = pattern.match(line.strip())
-                if match:
-                    found.append(
-                        {
-                            "number": int(match.group(1)),
-                            "title": match.group(2).strip()[:200],
-                            "page_start": page_num,
-                        }
-                    )
-                    break
-    # Deduplicate by number keeping first occurrence
-    by_num: dict[int, dict[str, Any]] = {}
-    for item in found:
-        by_num.setdefault(item["number"], item)
-    ordered = [by_num[k] for k in sorted(by_num)]
-    for i, item in enumerate(ordered):
-        if i + 1 < len(ordered):
-            item["page_end"] = ordered[i + 1]["page_start"] - 1
-        else:
-            item["page_end"] = pages[-1][0] if pages else item["page_start"]
-    return ordered
 
 
 def save_upload(filename: str, content: bytes) -> Path:
@@ -141,9 +100,10 @@ def import_document(
     chapter_map: dict[int, Chapter] = {}
     overview_chapter: Chapter | None = None
     if auto_organize and subject_id:
-        detected = detect_chapters(pages)
+        detected = detect_chapters(pages, file_path=file_path if file_path.suffix.lower() == ".pdf" else None)
         subject = db.get(Subject, subject_id)
         for item in detected:
+            refs = page_ref_label(item.get("page_start"), item.get("page_end"))
             existing = (
                 db.query(Chapter)
                 .filter(Chapter.subject_id == subject_id, Chapter.number == item["number"])
@@ -151,6 +111,38 @@ def import_document(
             )
             if existing:
                 chapter = existing
+                # Refresh metadata when re-importing with better extraction
+                chapter.title_en = item["title"] or chapter.title_en
+                chapter.page_start = item.get("page_start") or chapter.page_start
+                chapter.page_end = item.get("page_end") or chapter.page_end
+                topic = (
+                    db.query(Topic)
+                    .filter(Topic.chapter_id == chapter.id)
+                    .order_by(Topic.sort_order)
+                    .first()
+                )
+                if topic:
+                    if refs and (not topic.textbook_page_refs or "SAMPLE" in (topic.textbook_page_refs or "")):
+                        topic.textbook_page_refs = refs
+                    if verify:
+                        topic.content_status = DocumentVerification.VERIFIED.value
+                    if topic.title_en.endswith("Textbook") or "Full Textbook" in (chapter.title_en or ""):
+                        topic.title_en = f"{item['title']} — Overview"
+                else:
+                    db.add(
+                        Topic(
+                            chapter_id=chapter.id,
+                            slug=f"ch{item['number']}-overview",
+                            title_en=f"{item['title']} — Overview",
+                            textbook_page_refs=refs,
+                            content_status=(
+                                DocumentVerification.VERIFIED.value
+                                if verify
+                                else DocumentVerification.PENDING.value
+                            ),
+                            sort_order=0,
+                        )
+                    )
             else:
                 chapter = Chapter(
                     subject_id=subject_id,
@@ -162,15 +154,20 @@ def import_document(
                 )
                 db.add(chapter)
                 db.flush()
-                # Default topic per chapter
-                topic = Topic(
-                    chapter_id=chapter.id,
-                    slug=f"ch{item['number']}-overview",
-                    title_en=f"{item['title']} — Overview",
-                    content_status=DocumentVerification.PENDING.value,
-                    sort_order=0,
+                db.add(
+                    Topic(
+                        chapter_id=chapter.id,
+                        slug=f"ch{item['number']}-overview",
+                        title_en=f"{item['title']} — Overview",
+                        textbook_page_refs=refs,
+                        content_status=(
+                            DocumentVerification.VERIFIED.value
+                            if verify
+                            else DocumentVerification.PENDING.value
+                        ),
+                        sort_order=0,
+                    )
                 )
-                db.add(topic)
             chapter_map[item["number"]] = chapter
 
         if not chapter_map:
@@ -195,6 +192,7 @@ def import_document(
                         chapter_id=overview_chapter.id,
                         slug=f"subject-{subject_id}-textbook",
                         title_en=f"{(subject.name_en if subject else title)} Textbook",
+                        textbook_page_refs=page_ref_label(1, len(pages) or None),
                         content_status=(
                             DocumentVerification.VERIFIED.value
                             if verify
@@ -208,6 +206,16 @@ def import_document(
                 overview_chapter.page_start = 1
             if overview_chapter.page_end is None:
                 overview_chapter.page_end = len(pages) or 10**9
+            topic = (
+                db.query(Topic)
+                .filter(Topic.chapter_id == overview_chapter.id)
+                .order_by(Topic.sort_order)
+                .first()
+            )
+            if topic and not topic.textbook_page_refs:
+                topic.textbook_page_refs = page_ref_label(
+                    overview_chapter.page_start, overview_chapter.page_end
+                )
 
     store = get_vector_store()
     texts_to_embed: list[str] = []
@@ -599,8 +607,9 @@ OFFICIAL_GRADE10_BOOKS: list[dict[str, Any]] = [
         "code": "OPTMATH",
         "name_en": "Optional Mathematics",
         "name_ne": "ऐच्छिक गणित",
-        "file": "NEB_G10_Optional_Mathematics_2082.pdf",
-        "title": "Optional Mathematics Grade 10 (2082)",
+        # Prefer English edition — extractable Unicode text + clear Lesson TOC
+        "file": "NEB_G10_Optional_Mathematics_English.pdf",
+        "title": "Optional Mathematics Grade 10 (English)",
         "year": 2082,
         "sort_order": 60,
     },
@@ -621,22 +630,69 @@ def curriculum_grade10_dir() -> Path:
     return Path(__file__).resolve().parents[3] / "curriculum" / "grade10"
 
 
+def _subject_needs_reextract(db: Session, subject_id: int) -> bool:
+    """True when chapters are still a single Full Textbook shell or topics lack page refs."""
+    chapters = db.query(Chapter).filter(Chapter.subject_id == subject_id).all()
+    if not chapters:
+        return True
+    if len(chapters) == 1 and "Full Textbook" in (chapters[0].title_en or ""):
+        return True
+    topics = (
+        db.query(Topic)
+        .join(Chapter, Topic.chapter_id == Chapter.id)
+        .filter(Chapter.subject_id == subject_id)
+        .all()
+    )
+    if not topics:
+        return True
+    missing_refs = sum(1 for t in topics if not t.textbook_page_refs)
+    return missing_refs >= max(1, len(topics) // 2)
+
+
+def _purge_subject_curriculum(db: Session, subject_id: int) -> None:
+    """Remove official docs/chunks/chapters for a clean re-import."""
+    docs = (
+        db.query(CurriculumDocument)
+        .filter(
+            CurriculumDocument.subject_id == subject_id,
+            CurriculumDocument.is_sample.is_(False),
+        )
+        .all()
+    )
+    for d in docs:
+        db.delete(d)
+    for ch in db.query(Chapter).filter(Chapter.subject_id == subject_id).all():
+        db.delete(ch)
+    db.flush()
+
+
 def import_official_grade10_from_disk(db: Session, *, force: bool = False) -> dict[str, Any]:
     """Import bundled CDC PDFs into subjects + FAISS. Safe to call repeatedly."""
     root = curriculum_grade10_dir()
     imported: list[dict[str, Any]] = []
     skipped: list[str] = []
     missing: list[str] = []
+    reextracted: list[str] = []
 
     if not root.exists():
-        return {"ok": False, "error": f"Missing curriculum folder: {root}", "imported": [], "skipped": [], "missing": []}
+        return {
+            "ok": False,
+            "error": f"Missing curriculum folder: {root}",
+            "imported": [],
+            "skipped": [],
+            "missing": [],
+            "reextracted": [],
+        }
 
+    # Ensure subjects exist and decide whether a full refresh is needed.
+    # Refreshing any subject clears FAISS and reimports all official books so
+    # embedding IDs stay consistent.
+    refresh_all = force
     for book in OFFICIAL_GRADE10_BOOKS:
         pdf = root / book["file"]
         if not pdf.exists():
             missing.append(book["file"])
             continue
-
         subject = db.query(Subject).filter(Subject.code == book["code"]).first()
         if not subject:
             subject = Subject(
@@ -648,20 +704,47 @@ def import_official_grade10_from_disk(db: Session, *, force: bool = False) -> di
             )
             db.add(subject)
             db.flush()
-
+            refresh_all = True
+            continue
         existing = (
             db.query(CurriculumDocument)
             .filter(
                 CurriculumDocument.subject_id == subject.id,
                 CurriculumDocument.is_sample.is_(False),
-                CurriculumDocument.title == book["title"],
             )
+            .order_by(CurriculumDocument.id.desc())
             .first()
         )
-        if existing and not force:
-            skipped.append(book["code"])
-            continue
+        if existing is None:
+            refresh_all = True
+        elif existing.title != book["title"] or _subject_needs_reextract(db, subject.id):
+            refresh_all = True
+            reextracted.append(book["code"])
 
+    if not refresh_all:
+        for book in OFFICIAL_GRADE10_BOOKS:
+            if (root / book["file"]).exists():
+                skipped.append(book["code"])
+        return {
+            "ok": True,
+            "curriculum_dir": str(root),
+            "imported": [],
+            "skipped": skipped,
+            "missing": missing,
+            "reextracted": [],
+        }
+
+    store = get_vector_store()
+    store.clear()
+
+    for book in OFFICIAL_GRADE10_BOOKS:
+        pdf = root / book["file"]
+        if not pdf.exists():
+            continue
+        subject = db.query(Subject).filter(Subject.code == book["code"]).first()
+        if not subject:
+            continue
+        _purge_subject_curriculum(db, subject.id)
         dest = save_upload(pdf.name, pdf.read_bytes())
         doc = import_document(
             db,
@@ -676,19 +759,19 @@ def import_official_grade10_from_disk(db: Session, *, force: bool = False) -> di
             auto_organize=True,
             verify=True,
         )
-        imported.append({"code": book["code"], "document_id": doc.id, "pages": doc.page_count})
+        imported.append(
+            {
+                "code": book["code"],
+                "document_id": doc.id,
+                "pages": doc.page_count,
+                "refreshed": True,
+            }
+        )
 
-    # Prefer official content: demote SAMPLE docs once real books exist
-    if imported or skipped:
-        for doc in db.query(CurriculumDocument).filter(CurriculumDocument.is_sample.is_(True)).all():
-            doc.verification_status = DocumentVerification.PENDING.value
-            doc.admin_notes = (doc.admin_notes or "") + " | Demoted after official CDC import."
-        store = get_vector_store()
-        for m in store.meta:
-            if m.get("is_sample"):
-                m["verification_status"] = DocumentVerification.PENDING.value
-        store.save()
-        db.commit()
+    for doc in db.query(CurriculumDocument).filter(CurriculumDocument.is_sample.is_(True)).all():
+        doc.verification_status = DocumentVerification.PENDING.value
+        doc.admin_notes = (doc.admin_notes or "") + " | Demoted after official CDC import."
+    db.commit()
 
     return {
         "ok": True,
@@ -696,4 +779,5 @@ def import_official_grade10_from_disk(db: Session, *, force: bool = False) -> di
         "imported": imported,
         "skipped": skipped,
         "missing": missing,
+        "reextracted": reextracted or [i["code"] for i in imported],
     }

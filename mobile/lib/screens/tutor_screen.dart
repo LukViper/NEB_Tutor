@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/app_state.dart';
 import '../theme/app_theme.dart';
@@ -32,6 +33,7 @@ class _TutorScreenState extends State<TutorScreen> {
   final List<_ChatBubble> _messages = [];
   int? _sessionId;
   String? _phase;
+  String? _sessionTitle;
   bool _sending = false;
 
   @override
@@ -42,9 +44,13 @@ class _TutorScreenState extends State<TutorScreen> {
     if (cont != null && widget.topicId == null) {
       _sessionId = cont['id'] as int?;
       _phase = cont['teaching_phase']?.toString();
-      _loadHistory(_sessionId!);
+      _sessionTitle = cont['title']?.toString();
+      if (_sessionId != null) {
+        _loadHistory(_sessionId!);
+      }
     }
     if (widget.topicTitle != null) {
+      _sessionTitle = widget.topicTitle;
       _messages.add(
         _ChatBubble(
           role: 'tutor',
@@ -60,19 +66,95 @@ class _TutorScreenState extends State<TutorScreen> {
     try {
       final state = context.read<AppState>();
       final msgs = await state.client.get('/api/tutor/sessions/$sessionId/messages') as List<dynamic>;
+      final bubbles = msgs
+          .map(
+            (m) => _ChatBubble(
+              role: m['role']?.toString() ?? 'tutor',
+              text: m['content']?.toString() ?? '',
+              sources: _parseSources(m['sources_json']),
+            ),
+          )
+          .toList();
       setState(() {
+        _messages
+          ..clear()
+          ..addAll(bubbles);
+      });
+      await _cacheSessionLocally(sessionId, _sessionTitle, bubbles);
+    } catch (_) {
+      await _loadLocalCache(sessionId);
+    }
+  }
+
+  Future<void> _loadLocalCache(int sessionId) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString('tutor_session_$sessionId');
+      if (raw == null) return;
+      final data = jsonDecode(raw) as Map<String, dynamic>;
+      final msgs = (data['messages'] as List<dynamic>? ?? []);
+      setState(() {
+        _sessionTitle = data['title']?.toString() ?? _sessionTitle;
         _messages
           ..clear()
           ..addAll(
             msgs.map(
               (m) => _ChatBubble(
                 role: m['role']?.toString() ?? 'tutor',
-                text: m['content']?.toString() ?? '',
-                sources: _parseSources(m['sources_json']),
+                text: m['text']?.toString() ?? '',
+                sources: _parseSources(m['sources']),
+                refusal: m['refusal'] == true,
               ),
             ),
           );
       });
+    } catch (_) {}
+  }
+
+  Future<void> _cacheSessionLocally(
+    int sessionId,
+    String? title,
+    List<_ChatBubble> messages,
+  ) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final payload = {
+        'id': sessionId,
+        'title': title ?? 'Tutoring session',
+        'updated_at': DateTime.now().toIso8601String(),
+        'messages': [
+          for (final m in messages)
+            {
+              'role': m.role,
+              'text': m.text,
+              'sources': m.sources,
+              'refusal': m.refusal,
+            },
+        ],
+      };
+      await prefs.setString('tutor_session_$sessionId', jsonEncode(payload));
+
+      final indexRaw = prefs.getString('tutor_session_index');
+      final index = <Map<String, dynamic>>[];
+      if (indexRaw != null && indexRaw.isNotEmpty) {
+        final decoded = jsonDecode(indexRaw);
+        if (decoded is List) {
+          index.addAll(decoded.map((e) => Map<String, dynamic>.from(e as Map)));
+        }
+      }
+      index.removeWhere((e) => e['id'] == sessionId);
+      index.insert(0, {
+        'id': sessionId,
+        'title': title ?? 'Tutoring session',
+        'updated_at': payload['updated_at'],
+        'preview': messages.isEmpty
+            ? ''
+            : messages.last.text.substring(0, messages.last.text.length.clamp(0, 80)),
+      });
+      if (index.length > 40) {
+        index.removeRange(40, index.length);
+      }
+      await prefs.setString('tutor_session_index', jsonEncode(index));
     } catch (_) {}
   }
 
@@ -117,18 +199,21 @@ class _TutorScreenState extends State<TutorScreen> {
       final sources = ((result['sources'] as List<dynamic>?) ?? [])
           .map((e) => Map<String, dynamic>.from(e as Map))
           .toList();
+      final reply = _ChatBubble(
+        role: 'tutor',
+        text: result['reply']?.toString() ?? '',
+        sources: sources,
+        refusal: result['refusal'] == true,
+      );
       setState(() {
         _sessionId = result['session_id'] as int?;
         _phase = result['teaching_phase']?.toString();
-        _messages.add(
-          _ChatBubble(
-            role: 'tutor',
-            text: result['reply']?.toString() ?? '',
-            sources: sources,
-            refusal: result['refusal'] == true,
-          ),
-        );
+        _messages.add(reply);
+        _sessionTitle ??= widget.topicTitle ?? 'Tutoring session';
       });
+      if (_sessionId != null) {
+        await _cacheSessionLocally(_sessionId!, _sessionTitle, _messages);
+      }
     } catch (e) {
       setState(() {
         _messages.add(_ChatBubble(role: 'tutor', text: 'Error: $e', refusal: true));
@@ -159,28 +244,182 @@ class _TutorScreenState extends State<TutorScreen> {
     final state = context.read<AppState>();
     await state.client.delete('/api/tutor/sessions/$_sessionId/messages');
     setState(() => _messages.clear());
+    await _cacheSessionLocally(_sessionId!, _sessionTitle, _messages);
+  }
+
+  Future<void> _startNewChat() async {
+    setState(() {
+      _sessionId = null;
+      _phase = null;
+      _sessionTitle = widget.topicTitle ?? 'New chat';
+      _messages
+        ..clear()
+        ..add(
+          _ChatBubble(
+            role: 'tutor',
+            text: widget.topicTitle != null
+                ? 'We will study: ${widget.topicTitle}. Ask anything about this topic.'
+                : 'New tutoring chat. Ask about any Grade 10 topic from your textbooks.',
+          ),
+        );
+    });
+  }
+
+  Future<void> _openHistory() async {
+    final state = context.read<AppState>();
+    List<Map<String, dynamic>> sessions = [];
+    try {
+      final sid = state.student?['id'];
+      if (sid != null) {
+        final remote = await state.client.get('/api/tutor/sessions/$sid') as List<dynamic>;
+        sessions = remote.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+      }
+    } catch (_) {}
+
+    if (sessions.isEmpty) {
+      final prefs = await SharedPreferences.getInstance();
+      final indexRaw = prefs.getString('tutor_session_index');
+      if (indexRaw != null && indexRaw.isNotEmpty) {
+        final decoded = jsonDecode(indexRaw);
+        if (decoded is List) {
+          sessions = decoded.map((e) => Map<String, dynamic>.from(e as Map)).toList();
+        }
+      }
+    }
+
+    if (!mounted) return;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) {
+        return SafeArea(
+          child: SizedBox(
+            height: MediaQuery.of(context).size.height * 0.65,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 12, 8),
+                  child: Row(
+                    children: [
+                      Text(
+                        'Saved chats',
+                        style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                              fontWeight: FontWeight.w700,
+                            ),
+                      ),
+                      const Spacer(),
+                      TextButton.icon(
+                        onPressed: () {
+                          Navigator.pop(context);
+                          _startNewChat();
+                        },
+                        icon: const Icon(Icons.add),
+                        label: const Text('New'),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Expanded(
+                  child: sessions.isEmpty
+                      ? const Center(
+                          child: Text('No saved chats yet. Ask the tutor something first.'),
+                        )
+                      : ListView.separated(
+                          itemCount: sessions.length,
+                          separatorBuilder: (_, __) => const Divider(height: 1),
+                          itemBuilder: (context, index) {
+                            final s = sessions[index];
+                            final id = s['id'] as int?;
+                            final title = s['title']?.toString() ?? 'Tutoring session';
+                            final phase = s['teaching_phase']?.toString();
+                            final updated = s['last_interaction_at']?.toString() ??
+                                s['updated_at']?.toString() ??
+                                '';
+                            final preview = s['preview']?.toString() ??
+                                (s['summary']?.toString() ?? '');
+                            return ListTile(
+                              leading: Icon(
+                                (s['is_active'] == true)
+                                    ? Icons.chat_bubble
+                                    : Icons.chat_bubble_outline,
+                                color: AppTheme.forest,
+                              ),
+                              title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                              subtitle: Text(
+                                [
+                                  if (phase != null && phase.isNotEmpty) 'Phase: $phase',
+                                  if (preview.isNotEmpty) preview,
+                                  if (updated.isNotEmpty) updated.split('.').first,
+                                ].where((e) => e.isNotEmpty).join(' · '),
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              onTap: id == null
+                                  ? null
+                                  : () async {
+                                      Navigator.pop(context);
+                                      setState(() {
+                                        _sessionId = id;
+                                        _sessionTitle = title;
+                                        _phase = phase;
+                                        _messages.clear();
+                                      });
+                                      await _loadHistory(id);
+                                      _scrollToEnd();
+                                    },
+                            );
+                          },
+                        ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final body = Column(
       children: [
-        if (_phase != null)
-          Material(
-            color: AppTheme.mist,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: Row(
-                children: [
-                  const Icon(Icons.school_outlined, size: 18),
-                  const SizedBox(width: 8),
-                  Text('Teaching phase: $_phase'),
-                  const Spacer(),
-                  TextButton(onPressed: _clear, child: const Text('Clear')),
-                ],
-              ),
+        Material(
+          color: AppTheme.mist,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Row(
+              children: [
+                IconButton(
+                  tooltip: 'Chat history',
+                  onPressed: _openHistory,
+                  icon: const Icon(Icons.history),
+                ),
+                Expanded(
+                  child: Text(
+                    _sessionTitle ??
+                        (_phase != null ? 'Teaching phase: $_phase' : 'Tutor'),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontWeight: FontWeight.w600),
+                  ),
+                ),
+                if (_phase != null)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: Text(
+                      _phase!,
+                      style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                    ),
+                  ),
+                TextButton(onPressed: _startNewChat, child: const Text('New')),
+                TextButton(onPressed: _clear, child: const Text('Clear')),
+              ],
             ),
           ),
+        ),
         Expanded(
           child: ListView.builder(
             controller: _scroll,
@@ -273,7 +512,16 @@ class _TutorScreenState extends State<TutorScreen> {
 
     if (widget.embedded) return body;
     return Scaffold(
-      appBar: AppBar(title: Text(widget.topicTitle ?? 'Tutor')),
+      appBar: AppBar(
+        title: Text(widget.topicTitle ?? 'Tutor'),
+        actions: [
+          IconButton(
+            tooltip: 'Chat history',
+            onPressed: _openHistory,
+            icon: const Icon(Icons.history),
+          ),
+        ],
+      ),
       body: body,
     );
   }
