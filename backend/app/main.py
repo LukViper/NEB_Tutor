@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -19,11 +20,33 @@ from app.api.routers import (
 )
 from app.config import get_settings
 from app.db.session import SessionLocal, init_db
-from app.services.curriculum import seed_sample_curriculum
+from app.models import CurriculumDocument
+from app.services.curriculum import import_official_grade10_from_disk, seed_sample_curriculum
 from app.services.progress import ensure_default_student
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 logger = logging.getLogger("neb_tutor")
+
+
+def _import_official_books_background() -> None:
+    db = SessionLocal()
+    try:
+        has_official = (
+            db.query(CurriculumDocument)
+            .filter(CurriculumDocument.is_sample.is_(False))
+            .first()
+            is not None
+        )
+        if has_official:
+            logger.info("Official CDC textbooks already present; skip background import")
+            return
+        logger.info("Importing bundled CDC Grade 10 PDFs in background…")
+        result = import_official_grade10_from_disk(db)
+        logger.info("Official textbook import finished: %s", result)
+    except Exception:  # noqa: BLE001
+        logger.exception("Background official textbook import failed")
+    finally:
+        db.close()
 
 
 @asynccontextmanager
@@ -40,6 +63,7 @@ async def lifespan(_: FastAPI):
         logger.info("Database ready; sample curriculum seeded if needed")
     finally:
         db.close()
+    threading.Thread(target=_import_official_books_background, daemon=True, name="cdc-import").start()
     yield
 
 

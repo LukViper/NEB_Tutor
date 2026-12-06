@@ -16,7 +16,13 @@ from app.schemas.common import (
     TopicCreate,
     TopicOut,
 )
-from app.services.curriculum import import_document, save_upload, seed_sample_curriculum, verify_document
+from app.services.curriculum import (
+    import_document,
+    import_official_grade10_from_disk,
+    save_upload,
+    seed_sample_curriculum,
+    verify_document,
+)
 from app.services.progress import ensure_default_student, subject_summaries
 
 router = APIRouter(tags=["curriculum"])
@@ -31,6 +37,12 @@ def seed_sample(db: Session = Depends(get_db)) -> Subject:
         .filter(Subject.id == subject.id)
         .one()
     )
+
+
+@router.post("/admin/import-grade10")
+def import_grade10(force: bool = False, db: Session = Depends(get_db)) -> dict:
+    """Import bundled CDC PDFs from curriculum/grade10 into the live index."""
+    return import_official_grade10_from_disk(db, force=force)
 
 
 @router.get("/subjects", response_model=list[SubjectOut])

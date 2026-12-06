@@ -139,6 +139,7 @@ def import_document(
     db.flush()
 
     chapter_map: dict[int, Chapter] = {}
+    overview_chapter: Chapter | None = None
     if auto_organize and subject_id:
         detected = detect_chapters(pages)
         subject = db.get(Subject, subject_id)
@@ -171,6 +172,42 @@ def import_document(
                 )
                 db.add(topic)
             chapter_map[item["number"]] = chapter
+
+        if not chapter_map:
+            overview_chapter = (
+                db.query(Chapter)
+                .filter(Chapter.subject_id == subject_id, Chapter.number == 1)
+                .first()
+            )
+            if not overview_chapter:
+                overview_chapter = Chapter(
+                    subject_id=subject_id,
+                    number=1,
+                    title_en=f"{(subject.name_en if subject else title)} — Full Textbook",
+                    page_start=1,
+                    page_end=len(pages) or None,
+                    sort_order=1,
+                )
+                db.add(overview_chapter)
+                db.flush()
+                db.add(
+                    Topic(
+                        chapter_id=overview_chapter.id,
+                        slug=f"subject-{subject_id}-textbook",
+                        title_en=f"{(subject.name_en if subject else title)} Textbook",
+                        content_status=(
+                            DocumentVerification.VERIFIED.value
+                            if verify
+                            else DocumentVerification.PENDING.value
+                        ),
+                        sort_order=1,
+                    )
+                )
+            chapter_map[1] = overview_chapter
+            if overview_chapter.page_start is None:
+                overview_chapter.page_start = 1
+            if overview_chapter.page_end is None:
+                overview_chapter.page_end = len(pages) or 10**9
 
     store = get_vector_store()
     texts_to_embed: list[str] = []
@@ -510,3 +547,153 @@ def seed_sample_curriculum(db: Session, *, force_reindex: bool = False) -> Subje
     db.commit()
     db.refresh(subject)
     return subject
+
+
+OFFICIAL_GRADE10_BOOKS: list[dict[str, Any]] = [
+    {
+        "code": "ENG",
+        "name_en": "English",
+        "name_ne": "अङ्ग्रेजी",
+        "file": "NEB_G10_English_2082.pdf",
+        "title": "English Grade 10 (2082)",
+        "year": 2082,
+        "sort_order": 10,
+    },
+    {
+        "code": "NEP",
+        "name_en": "Nepali",
+        "name_ne": "नेपाली",
+        "file": "NEB_G10_Nepali_2082.pdf",
+        "title": "Nepali Grade 10 (2082)",
+        "year": 2082,
+        "sort_order": 20,
+    },
+    {
+        "code": "MATH",
+        "name_en": "Mathematics",
+        "name_ne": "गणित",
+        "file": "NEB_G10_Mathematics_2081.pdf",
+        "title": "Mathematics Grade 10 (2081)",
+        "year": 2081,
+        "sort_order": 30,
+    },
+    {
+        "code": "SCI",
+        "name_en": "Science and Technology",
+        "name_ne": "विज्ञान तथा प्रविधि",
+        "file": "NEB_G10_Science_Technology_2082.pdf",
+        "title": "Science and Technology Grade 10 (2082)",
+        "year": 2082,
+        "sort_order": 40,
+    },
+    {
+        "code": "SOC",
+        "name_en": "Social Studies",
+        "name_ne": "सामाजिक अध्ययन",
+        "file": "NEB_G10_Social_Studies_2082.pdf",
+        "title": "Social Studies Grade 10 (2082)",
+        "year": 2082,
+        "sort_order": 50,
+    },
+    {
+        "code": "OPTMATH",
+        "name_en": "Optional Mathematics",
+        "name_ne": "ऐच्छिक गणित",
+        "file": "NEB_G10_Optional_Mathematics_2082.pdf",
+        "title": "Optional Mathematics Grade 10 (2082)",
+        "year": 2082,
+        "sort_order": 60,
+    },
+    {
+        "code": "ACCOUNT",
+        "name_en": "Office Operations and Accounting",
+        "name_ne": "कार्यालय सञ्चालन तथा लेखा",
+        "file": "NEB_G10_Office_Operations_Accounting_2082.pdf",
+        "title": "Office Operations and Accounting Grade 10 (2082)",
+        "year": 2082,
+        "sort_order": 70,
+    },
+]
+
+
+def curriculum_grade10_dir() -> Path:
+    """Repo curriculum/grade10 next to backend/."""
+    return Path(__file__).resolve().parents[3] / "curriculum" / "grade10"
+
+
+def import_official_grade10_from_disk(db: Session, *, force: bool = False) -> dict[str, Any]:
+    """Import bundled CDC PDFs into subjects + FAISS. Safe to call repeatedly."""
+    root = curriculum_grade10_dir()
+    imported: list[dict[str, Any]] = []
+    skipped: list[str] = []
+    missing: list[str] = []
+
+    if not root.exists():
+        return {"ok": False, "error": f"Missing curriculum folder: {root}", "imported": [], "skipped": [], "missing": []}
+
+    for book in OFFICIAL_GRADE10_BOOKS:
+        pdf = root / book["file"]
+        if not pdf.exists():
+            missing.append(book["file"])
+            continue
+
+        subject = db.query(Subject).filter(Subject.code == book["code"]).first()
+        if not subject:
+            subject = Subject(
+                code=book["code"],
+                name_en=book["name_en"],
+                name_ne=book["name_ne"],
+                description=f"CDC Grade 10 {book['name_en']} textbook",
+                sort_order=book["sort_order"],
+            )
+            db.add(subject)
+            db.flush()
+
+        existing = (
+            db.query(CurriculumDocument)
+            .filter(
+                CurriculumDocument.subject_id == subject.id,
+                CurriculumDocument.is_sample.is_(False),
+                CurriculumDocument.title == book["title"],
+            )
+            .first()
+        )
+        if existing and not force:
+            skipped.append(book["code"])
+            continue
+
+        dest = save_upload(pdf.name, pdf.read_bytes())
+        doc = import_document(
+            db,
+            file_path=dest,
+            title=book["title"],
+            subject_id=subject.id,
+            book_title=book["title"],
+            edition="CDC",
+            publication_year=book["year"],
+            source="CDC Nepal (bundled curriculum/grade10)",
+            is_sample=False,
+            auto_organize=True,
+            verify=True,
+        )
+        imported.append({"code": book["code"], "document_id": doc.id, "pages": doc.page_count})
+
+    # Prefer official content: demote SAMPLE docs once real books exist
+    if imported or skipped:
+        for doc in db.query(CurriculumDocument).filter(CurriculumDocument.is_sample.is_(True)).all():
+            doc.verification_status = DocumentVerification.PENDING.value
+            doc.admin_notes = (doc.admin_notes or "") + " | Demoted after official CDC import."
+        store = get_vector_store()
+        for m in store.meta:
+            if m.get("is_sample"):
+                m["verification_status"] = DocumentVerification.PENDING.value
+        store.save()
+        db.commit()
+
+    return {
+        "ok": True,
+        "curriculum_dir": str(root),
+        "imported": imported,
+        "skipped": skipped,
+        "missing": missing,
+    }
