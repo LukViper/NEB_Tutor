@@ -13,9 +13,74 @@ from app.schemas.common import SourceReference
 from app.services.embeddings import get_vector_store
 from app.services.inference import REFUSAL_MESSAGE
 
+# Common Grade 10 Science English → Nepali lookup to bridge bilingual retrieval
+_TERM_GLOSS = {
+    "motion": "गति चाल",
+    "force": "बल",
+    "pressure": "चाप",
+    "heat": "ताप",
+    "wave": "तरङ्ग",
+    "electricity": "विद्युत्",
+    "magnetism": "चुम्बकत्व",
+    "gravity": "गुरुत्व",
+    "acceleration": "प्रवेग",
+    "velocity": "वेग",
+    "mass": "पिण्ड द्रव्यमान",
+    "weight": "तौल भार",
+    "energy": "ऊर्जा",
+    "work": "कार्य",
+    "power": "शक्ति",
+    "heredity": "वंशानुक्रम",
+    "photosynthesis": "प्रकाश संश्लेषण",
+    "cell": "कोष",
+    "atom": "परमाणु",
+    "molecule": "अणु",
+    "gas": "ग्यास",
+    "metal": "धातु",
+    "acid": "अम्ल",
+    "base": "क्षार",
+    "universe": "ब्रह्माण्ड",
+    "classification": "वर्गीकरण",
+    "honey": "मौरी मह",
+    "bee": "मौरी",
+}
+
 
 def _tokenize(text: str) -> set[str]:
-    return {t for t in re.findall(r"[a-zA-Z\u0900-\u097F]+", text.lower()) if len(t) > 3}
+    return {t for t in re.findall(r"[a-zA-Z\u0900-\u097F]+", text.lower()) if len(t) > 2}
+
+
+def expand_query(
+    query: str,
+    *,
+    chapter_title_en: str | None = None,
+    chapter_title_ne: str | None = None,
+    subject_name: str | None = None,
+) -> str:
+    """Expand English questions with chapter titles + Nepali glossary terms."""
+    parts = [query]
+    for title in (chapter_title_en, chapter_title_ne, subject_name):
+        if title:
+            clean = re.sub(r"\s*[—\-]\s*Overview\s*$", "", title, flags=re.I).strip()
+            if clean:
+                parts.append(clean)
+    q_lower = query.lower()
+    for eng, nep in _TERM_GLOSS.items():
+        if re.search(rf"\b{re.escape(eng)}\b", q_lower):
+            parts.append(nep)
+            parts.append(eng)
+    return " ".join(parts)
+
+
+def _filter_verified(results: list[dict[str, Any]], *, verified_only: bool) -> list[dict[str, Any]]:
+    if verified_only:
+        return [
+            r
+            for r in results
+            if r.get("verification_status") == DocumentVerification.VERIFIED.value
+            and not r.get("is_sample")
+        ]
+    return [r for r in results if not r.get("is_sample")]
 
 
 def _lexical_fallback(
@@ -57,15 +122,50 @@ def _lexical_fallback(
     return scored[:top_k]
 
 
-def _filter_verified(results: list[dict[str, Any]], *, verified_only: bool) -> list[dict[str, Any]]:
-    if verified_only:
-        return [
-            r
-            for r in results
-            if r.get("verification_status") == DocumentVerification.VERIFIED.value
-            and not r.get("is_sample")
-        ]
-    return [r for r in results if not r.get("is_sample")]
+def _chunk_to_passage(chunk: DocumentChunk) -> dict[str, Any]:
+    return {
+        "chunk_id": chunk.id,
+        "document_id": chunk.document_id,
+        "subject_id": chunk.subject_id,
+        "chapter_id": chunk.chapter_id,
+        "topic_id": chunk.topic_id,
+        "book_title": chunk.book_title,
+        "edition": chunk.edition,
+        "page_number": chunk.page_number,
+        "content": chunk.content,
+        "score": 0.55,
+        "verification_status": DocumentVerification.VERIFIED.value,
+        "is_sample": False,
+    }
+
+
+def get_db_chunks_for_chapter(
+    db: Session,
+    *,
+    chapter_id: int | None = None,
+    topic_id: int | None = None,
+    subject_id: int | None = None,
+    limit: int = 16,
+) -> list[dict[str, Any]]:
+    """Direct DB fallback when vector search misses bilingual queries."""
+    q = (
+        db.query(DocumentChunk)
+        .join(CurriculumDocument, DocumentChunk.document_id == CurriculumDocument.id)
+        .filter(
+            CurriculumDocument.verification_status == DocumentVerification.VERIFIED.value,
+            CurriculumDocument.is_sample.is_(False),
+        )
+    )
+    if topic_id:
+        q = q.filter(DocumentChunk.topic_id == topic_id)
+    elif chapter_id:
+        q = q.filter(DocumentChunk.chapter_id == chapter_id)
+    elif subject_id:
+        q = q.filter(DocumentChunk.subject_id == subject_id)
+    else:
+        return []
+    rows = q.order_by(DocumentChunk.page_number.asc().nulls_last(), DocumentChunk.id).limit(limit).all()
+    return [_chunk_to_passage(r) for r in rows if (r.content or "").strip()]
 
 
 def retrieve_passages(
@@ -77,15 +177,26 @@ def retrieve_passages(
     verified_only: bool = True,
     top_k: int | None = None,
     lock_subject: bool = True,
+    db: Session | None = None,
+    chapter_title_en: str | None = None,
+    chapter_title_ne: str | None = None,
+    subject_name: str | None = None,
 ) -> list[dict[str, Any]]:
     """Retrieve textbook passages.
 
     Broadening order when empty: topic → chapter → subject.
     When ``lock_subject`` and ``subject_id`` are set, never leave that subject.
+    Falls back to DB chapter chunks for bilingual English↔Nepali gaps.
     """
     settings = get_settings()
     k = top_k or settings.retrieval_top_k
     store = get_vector_store()
+    expanded = expand_query(
+        query,
+        chapter_title_en=chapter_title_en,
+        chapter_title_ne=chapter_title_ne,
+        subject_name=subject_name,
+    )
 
     filter_ladder: list[dict[str, Any]] = []
     if topic_id:
@@ -99,23 +210,34 @@ def retrieve_passages(
 
     results: list[dict[str, Any]] = []
     for filters in filter_ladder:
-        results = _filter_verified(
-            store.search(query, top_k=k, filters=filters or None),
-            verified_only=verified_only,
-        )
-        if results:
-            break
-        results = _lexical_fallback(
-            query, top_k=k, filters=filters or None, verified_only=verified_only
-        )
+        for qtext in (expanded, query):
+            results = _filter_verified(
+                store.search(qtext, top_k=k, filters=filters or None),
+                verified_only=verified_only,
+            )
+            if results:
+                break
+            results = _lexical_fallback(
+                qtext, top_k=k, filters=filters or None, verified_only=verified_only
+            )
+            if results:
+                break
         if results:
             break
 
-    # Only leave the subject harness when explicitly unlocked and still empty
+    if not results and db is not None and (chapter_id or topic_id or subject_id):
+        results = get_db_chunks_for_chapter(
+            db,
+            chapter_id=chapter_id,
+            topic_id=topic_id,
+            subject_id=subject_id,
+            limit=max(k, 12),
+        )
+
     if not results and not (lock_subject and subject_id):
-        results = _filter_verified(store.search(query, top_k=k), verified_only=verified_only)
+        results = _filter_verified(store.search(expanded, top_k=k), verified_only=verified_only)
         if not results:
-            results = _lexical_fallback(query, top_k=k, filters=None, verified_only=verified_only)
+            results = _lexical_fallback(expanded, top_k=k, filters=None, verified_only=verified_only)
     return results
 
 
@@ -126,9 +248,13 @@ def chapter_passages_for_practice(
     topic_id: int | None,
     query: str,
     top_k: int = 12,
+    db: Session | None = None,
+    chapter_title_en: str | None = None,
+    chapter_title_ne: str | None = None,
+    subject_name: str | None = None,
 ) -> list[dict[str, Any]]:
     """Pull a richer set of chapter/subject passages for question writing."""
-    return retrieve_passages(
+    passages = retrieve_passages(
         query,
         subject_id=subject_id,
         chapter_id=chapter_id,
@@ -136,7 +262,26 @@ def chapter_passages_for_practice(
         verified_only=True,
         top_k=top_k,
         lock_subject=True,
+        db=db,
+        chapter_title_en=chapter_title_en,
+        chapter_title_ne=chapter_title_ne,
+        subject_name=subject_name,
     )
+    if len(passages) < 4 and db is not None:
+        extra = get_db_chunks_for_chapter(
+            db,
+            chapter_id=chapter_id,
+            topic_id=topic_id,
+            subject_id=subject_id,
+            limit=top_k,
+        )
+        seen = {(p.get("chunk_id"), p.get("page_number"), (p.get("content") or "")[:40]) for p in passages}
+        for p in extra:
+            key = (p.get("chunk_id"), p.get("page_number"), (p.get("content") or "")[:40])
+            if key not in seen:
+                passages.append(p)
+                seen.add(key)
+    return passages[:top_k]
 
 
 def to_source_refs(passages: list[dict[str, Any]]) -> list[SourceReference]:
@@ -171,21 +316,43 @@ def build_context_block(passages: list[dict[str, Any]]) -> str:
     return "\n\n".join(parts)
 
 
-def is_grounding_sufficient(passages: list[dict[str, Any]], query: str) -> bool:
-    """Conservative check: retrieved text must overlap the student query.
+def is_grounding_sufficient(
+    passages: list[dict[str, Any]],
+    query: str,
+    *,
+    chapter_locked: bool = False,
+    scope_titles: list[str] | None = None,
+) -> bool:
+    """Grounding check.
 
-    Vector score alone is not enough — prevents unrelated questions from being
-    answered from an active topic's cached definitions.
+    When the session is locked to a chapter and we already retrieved that chapter's
+    textbook chunks, accept them even if the student asked in English while the
+    book text is Nepali (bilingual gap).
     """
     if not passages:
         return False
-    q_tokens = _tokenize(query)
-    if not q_tokens:
+    if not any((p.get("content") or "").strip() for p in passages):
         return False
+
+    if chapter_locked:
+        return True
+
+    q_tokens = _tokenize(query)
+    for title in scope_titles or []:
+        q_tokens |= _tokenize(title)
+    # Include glossary expansions for overlap checks
+    for eng, nep in _TERM_GLOSS.items():
+        if eng in (query or "").lower():
+            q_tokens |= _tokenize(nep)
+            q_tokens.add(eng)
+    if not q_tokens:
+        return bool(passages)
+
     joined = " ".join((p.get("content") or "") for p in passages).lower()
+    # Also allow overlap against titles stored on passages
+    joined += " " + " ".join(str(p.get("book_title") or "") for p in passages).lower()
     overlap = sum(1 for t in q_tokens if t in joined)
-    # Require meaningful overlap with the student's actual question terms
-    needed = 1 if len(q_tokens) <= 3 else max(2, len(q_tokens) // 5)
+    needed = 1 if len(q_tokens) <= 4 else max(2, len(q_tokens) // 6)
     return overlap >= needed
 
 

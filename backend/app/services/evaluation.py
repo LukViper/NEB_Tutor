@@ -95,6 +95,11 @@ async def evaluate_answer(
 
     query = f"{question.prompt}\n{answer_text}"
     assessment = question.assessment
+    chapter = None
+    if assessment and assessment.chapter_id:
+        from app.models import Chapter
+
+        chapter = db.get(Chapter, assessment.chapter_id)
     passages = retrieve_passages(
         query,
         subject_id=assessment.subject_id if assessment else None,
@@ -102,6 +107,9 @@ async def evaluate_answer(
         topic_id=topic.id if topic else None,
         verified_only=True,
         lock_subject=True,
+        db=db,
+        chapter_title_en=chapter.title_en if chapter else None,
+        chapter_title_ne=chapter.title_ne if chapter else None,
     )
     if topic and topic.definitions:
         passages = [
@@ -299,15 +307,15 @@ def _question_bank_for_topic(topic: Topic) -> dict[str, list[tuple[str, float, l
     title = topic.title_en
     defs = topic.definitions or f"Key ideas about {title}"
     points = extract_expected_points(topic, [])
-    label = title.split("(")[0].strip()
+    label = re.sub(r"\s*[—\-]\s*Overview\s*$", "", title.split("(")[0].strip(), flags=re.I).strip()
     easy = [
-        (f"Define: {label}.", 1.0, points[:2] or [defs[:120]]),
-        (f"List two everyday examples related to {label}.", 1.0, points[:2]),
+        (f"Define {label} as used in the Grade 10 textbook.", 1.0, points[:2] or [defs[:120]]),
+        (f"List two textbook examples related to {label}.", 1.0, points[:2]),
     ]
     medium = [
-        (f"Explain {label} in your own words with one example.", 2.0, points[:3] or [defs]),
-        (f"Why is {label} important? Give textbook-based reasons.", 2.0, points[:3]),
-        (f"State the essential points examiners expect when asking about {label}.", 2.0, points[:4]),
+        (f"Explain {label} in your own words with one textbook example.", 2.0, points[:3] or [defs]),
+        (f"State two textbook reasons that make {label} important in this chapter.", 2.0, points[:3]),
+        (f"Write the essential SEE points for a question on {label}.", 2.0, points[:4]),
     ]
     hard = [
         (
@@ -325,12 +333,19 @@ def _question_bank_for_topic(topic: Topic) -> dict[str, list[tuple[str, float, l
     return {"easy": easy, "medium": medium, "hard": hard}
 
 
+def _snippet_prompt(content: str, max_len: int = 140) -> str:
+    text = re.sub(r"\s+", " ", (content or "").strip())
+    if len(text) <= max_len:
+        return text
+    return text[: max_len - 1].rstrip() + "…"
+
+
 def _fallback_bank_from_passages(
     chapter_title: str,
     passages: list[dict],
 ) -> dict[str, list[tuple[str, float, list[str]]]]:
     snippets = []
-    for p in passages[:8]:
+    for p in passages[:10]:
         content = (p.get("content") or "").strip()
         if len(content) > 40:
             snippets.append(content)
@@ -338,49 +353,59 @@ def _fallback_bank_from_passages(
         snippets = [f"Key ideas from {chapter_title}"]
 
     def pts(text: str) -> list[str]:
-        parts = [s.strip() for s in re.split(r"[.;]\s+", text) if len(s.strip()) > 20]
+        parts = [s.strip() for s in re.split(r"[.;।]\s+", text) if len(s.strip()) > 18]
         return parts[:4] or [text[:160]]
 
+    clean_title = re.sub(r"\s*[—\-]\s*Overview\s*$", "", chapter_title, flags=re.I).strip()
+    s0 = snippets[0]
+    s1 = snippets[min(1, len(snippets) - 1)]
+    s2 = snippets[min(2, len(snippets) - 1)]
+    s3 = snippets[min(3, len(snippets) - 1)]
+
     easy = [
-        (f"From the chapter “{chapter_title}”, define the main idea in: {snippets[0][:110]}…", 1.0, pts(snippets[0])),
         (
-            f"List two important facts from “{chapter_title}” based on the textbook.",
+            f"From “{clean_title}”, what does the textbook say here: “{_snippet_prompt(s0)}”? Give a short definition.",
             1.0,
-            pts(snippets[min(1, len(snippets) - 1)]),
+            pts(s0),
+        ),
+        (
+            f"List two facts the textbook gives about this idea in “{clean_title}”: “{_snippet_prompt(s1, 100)}”.",
+            1.0,
+            pts(s1),
         ),
     ]
     medium = [
         (
-            f"Explain a key concept from “{chapter_title}” in your own words with one textbook example.",
+            f"Explain this textbook idea from “{clean_title}” in your own words and add one example: “{_snippet_prompt(s2)}”.",
             2.0,
-            pts(snippets[min(2, len(snippets) - 1)]),
+            pts(s2),
         ),
         (
-            f"Why does the textbook emphasize this idea in “{chapter_title}”? Give reasons from the chapter.",
+            f"Using “{clean_title}”, answer in SEE style (about 2 marks): why is this important — “{_snippet_prompt(s3, 110)}”?",
             2.0,
-            pts(snippets[min(3, len(snippets) - 1)]),
+            pts(s3),
         ),
         (
-            f"Write the essential SEE points for a 2-mark question on “{chapter_title}”.",
+            f"State the essential points from “{clean_title}” for: “{_snippet_prompt(s0, 100)}”.",
             2.0,
-            pts(snippets[0]),
+            pts(s0),
         ),
     ]
     hard = [
         (
-            f"Write a full SEE-style answer (definition + points + example/formula if any) from “{chapter_title}”.",
+            f"Write a full SEE answer from “{clean_title}” covering definition, key points, and example/formula for: “{_snippet_prompt(s0, 90)}”.",
             4.0,
-            pts(snippets[0]),
+            pts(s0),
         ),
         (
-            f"Compare or distinguish two related ideas taught in “{chapter_title}” using textbook language.",
+            f"Compare or relate these chapter ideas from “{clean_title}”: (1) “{_snippet_prompt(s1, 80)}” (2) “{_snippet_prompt(s2, 80)}”.",
             4.0,
-            pts(snippets[min(1, len(snippets) - 1)]),
+            pts(s1) + pts(s2),
         ),
         (
-            f"A student gave an incomplete answer about “{chapter_title}”. Write an improved full-mark response.",
+            f"A student wrote a weak answer on “{clean_title}”. Write an improved full-mark response using: “{_snippet_prompt(s3)}”.",
             4.0,
-            pts(snippets[min(2, len(snippets) - 1)]),
+            pts(s3),
         ),
     ]
     return {"easy": easy, "medium": medium, "hard": hard}
@@ -409,13 +434,15 @@ SUBJECT: {subject_name or 'Grade 10'}
 CHAPTER: {chapter_title}
 NEEDED: {spec}
 
-CONTEXT:
+CONTEXT (may be Nepali — write student-facing questions in clear English):
 {context}
 
 Rules:
 - Every question must be answerable only from CONTEXT.
-- Cover different parts of the chapter (not the same sentence repeated).
-- Use clear Grade-10 exam wording.
+- Do NOT ask vague meta questions like "Why is X — Overview important?" or "Explain X — Overview".
+- Ask concrete textbook questions (define, state, explain process, formula, example, distinguish).
+- Cover different pages/ideas from CONTEXT.
+- expected_points must be short answer keys grounded in CONTEXT (English is fine).
 - Return JSON only:
 {{"questions":[{{"difficulty":"easy|medium|hard","prompt":"...","max_marks":number,"expected_points":["..."]}}]}}
 """
@@ -493,13 +520,22 @@ async def create_assessment(
     chapter_title = (chapter.title_en if chapter else None) or (topic.title_en if topic else "Chapter practice")
     subject_name = subject.name_en if subject else None
 
-    query = f"{subject_name or ''} {chapter_title} key concepts definitions examples formulas"
+    clean_title = re.sub(r"\s*[—\-]\s*Overview\s*$", "", chapter_title, flags=re.I).strip()
+    query = (
+        f"{subject_name or ''} {clean_title} "
+        f"{chapter.title_ne if chapter and chapter.title_ne else ''} "
+        f"definitions examples formulas बल गति force motion"
+    )
     passages = chapter_passages_for_practice(
         subject_id=resolved_subject_id,
         chapter_id=chapter_id,
         topic_id=topic.id if topic else None,
         query=query,
-        top_k=12,
+        top_k=14,
+        db=db,
+        chapter_title_en=clean_title,
+        chapter_title_ne=chapter.title_ne if chapter else None,
+        subject_name=subject_name,
     )
     if topic and topic.definitions:
         passages = [

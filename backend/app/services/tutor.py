@@ -387,6 +387,12 @@ async def handle_tutor_message(
             follow_up_question="Open Subjects → pick a chapter → Tutor",
         )
 
+    chapter_ne = None
+    if chapter_id:
+        chapter_obj = db.get(Chapter, chapter_id)
+        if chapter_obj:
+            chapter_ne = chapter_obj.title_ne
+
     passages = retrieve_passages(
         message,
         subject_id=subject_id,
@@ -394,6 +400,10 @@ async def handle_tutor_message(
         topic_id=topic_id,
         verified_only=True,
         lock_subject=True,
+        db=db,
+        chapter_title_en=chapter_name,
+        chapter_title_ne=chapter_ne,
+        subject_name=subject_name,
     )
     if topic_id:
         from app.services.rag import _tokenize
@@ -416,6 +426,7 @@ async def handle_tutor_message(
                         "page_number": None,
                         "chapter_id": topic.chapter_id,
                         "topic_id": topic.id,
+                        "subject_id": subject_id,
                         "content": topic.definitions,
                         "score": 1.0,
                         "verification_status": "verified",
@@ -423,11 +434,15 @@ async def handle_tutor_message(
                     }
                 ] + passages
 
-    grounded = is_grounding_sufficient(passages, message)
-    # Within a locked subject, allow slightly softer grounding if we have solid subject hits
+    grounded = is_grounding_sufficient(
+        passages,
+        message,
+        chapter_locked=bool(chapter_id),
+        scope_titles=[t for t in (chapter_name, chapter_ne, subject_name) if t],
+    )
+    # Subject-locked sessions: accept in-subject hits even across English/Nepali mismatch
     if not grounded and passages and subject_id:
-        top = passages[0]
-        if top.get("subject_id") == subject_id and float(top.get("score") or 0) >= 0.2:
+        if any(p.get("subject_id") == subject_id or p.get("chapter_id") == chapter_id for p in passages):
             grounded = True
     sources = to_source_refs(passages) if grounded else []
 
@@ -496,7 +511,10 @@ RECENT_DIALOGUE:
 
 STUDENT: {message}
 
-Reply conversationally as the tutor for this subject/chapter only. Cite (Book, p.X) when possible.
+Reply conversationally as the tutor for this subject/chapter only.
+The CONTEXT may be in Nepali while the student asks in English (or the reverse): translate and explain clearly in LANGUAGE.
+Always answer from CONTEXT — give the definition/explanation first, then one short check question.
+Cite (Book, p.X) when possible.
 """
         inference = get_inference()
         reply, used_live = await inference.generate(prompt, system=SYSTEM_PROMPT, temperature=0.45)
