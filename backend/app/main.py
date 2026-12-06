@@ -60,6 +60,11 @@ def create_app() -> FastAPI:
     app.include_router(assessment_routes.router, prefix="/api")
     app.include_router(progress_routes.router, prefix="/api")
     app.include_router(ocr_routes.router, prefix="/api")
+
+    @app.get("/")
+    def root():
+        return {"status": "ok", "service": settings.app_name}
+
     return app
 
 
