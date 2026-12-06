@@ -44,6 +44,8 @@ def _lexical_fallback(
                 continue
         if verified_only and item.get("verification_status") != DocumentVerification.VERIFIED.value:
             continue
+        if item.get("is_sample"):
+            continue
         content = (item.get("content") or item.get("preview") or "").lower()
         overlap = sum(1 for t in q_tokens if t in content)
         if overlap <= 0:
@@ -85,7 +87,10 @@ def retrieve_passages(
             r
             for r in results
             if r.get("verification_status") == DocumentVerification.VERIFIED.value
+            and not r.get("is_sample")
         ]
+    else:
+        results = [r for r in results if not r.get("is_sample")]
 
     if not results:
         results = _lexical_fallback(query, top_k=k, filters=filters or None, verified_only=verified_only)
