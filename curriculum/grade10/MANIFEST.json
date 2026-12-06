@@ -1,0 +1,115 @@
+{
+  "grade": 10,
+  "board": "NEB / CDC Nepal",
+  "note": "Official CDC PDFs. Where giwmscdnone.gov.np GET failed (CDN disruption), identical byte-size mirrors from files.bishwokarma.com.np / edusanjal were used.",
+  "subjects": {
+    "english": {
+      "primary": "NEB_G10_English_2082.pdf",
+      "source": "CDC giwmscdnone"
+    },
+    "nepali": {
+      "primary": "NEB_G10_Nepali_2082.pdf",
+      "source": "CDC giwmscdnone"
+    },
+    "mathematics": {
+      "primary": "NEB_G10_Mathematics_2081.pdf",
+      "source": "CDC giwmscdnone"
+    },
+    "mathematics_english": {
+      "primary": "NEB_G10_Mathematics_English_2023.pdf",
+      "source": "CDC mirror (bishwokarma)"
+    },
+    "science_technology": {
+      "primary": "NEB_G10_Science_Technology_2082.pdf",
+      "source": "CDC mirror (bishwokarma)",
+      "extras": [
+        "NEB_G10_Science_Technology_Nepali_Part1.pdf",
+        "NEB_G10_Science_Technology_Nepali_Part2.pdf",
+        "NEB_G10_Science_Technology_English_Part1.pdf",
+        "NEB_G10_Science_Technology_English_Part2.pdf",
+        "NEB_G10_Science_Technology_English_Part3.pdf"
+      ]
+    },
+    "social_studies": {
+      "primary": "NEB_G10_Social_Studies_2082.pdf",
+      "source": "CDC mirror (bishwokarma)",
+      "extras": [
+        "NEB_G10_Social_Studies.pdf"
+      ]
+    },
+    "optional_mathematics": {
+      "primary": "NEB_G10_Optional_Mathematics_2082.pdf",
+      "source": "CDC mirror (bishwokarma)"
+    },
+    "optional_mathematics_english": {
+      "primary": "NEB_G10_Optional_Mathematics_English.pdf",
+      "source": "CDC mirror (bishwokarma)"
+    },
+    "office_operations_accounting": {
+      "primary": "NEB_G10_Office_Operations_Accounting_2082.pdf",
+      "source": "CDC mirror (bishwokarma)"
+    }
+  },
+  "files": {
+    "NEB_G10_English_2082.pdf": {
+      "bytes": 6150907,
+      "mb": 6.15
+    },
+    "NEB_G10_Mathematics_2081.pdf": {
+      "bytes": 7890298,
+      "mb": 7.89
+    },
+    "NEB_G10_Mathematics_English_2023.pdf": {
+      "bytes": 35229500,
+      "mb": 35.23
+    },
+    "NEB_G10_Nepali_2082.pdf": {
+      "bytes": 6089351,
+      "mb": 6.09
+    },
+    "NEB_G10_Office_Operations_Accounting_2082.pdf": {
+      "bytes": 3784799,
+      "mb": 3.78
+    },
+    "NEB_G10_Optional_Mathematics_2082.pdf": {
+      "bytes": 10652626,
+      "mb": 10.65
+    },
+    "NEB_G10_Optional_Mathematics_English.pdf": {
+      "bytes": 7321913,
+      "mb": 7.32
+    },
+    "NEB_G10_Science_Technology_2082.pdf": {
+      "bytes": 10995133,
+      "mb": 11.0
+    },
+    "NEB_G10_Science_Technology_English_Part1.pdf": {
+      "bytes": 29640558,
+      "mb": 29.64
+    },
+    "NEB_G10_Science_Technology_English_Part2.pdf": {
+      "bytes": 25885603,
+      "mb": 25.89
+    },
+    "NEB_G10_Science_Technology_English_Part3.pdf": {
+      "bytes": 13443613,
+      "mb": 13.44
+    },
+    "NEB_G10_Science_Technology_Nepali_Part1.pdf": {
+      "bytes": 18913300,
+      "mb": 18.91
+    },
+    "NEB_G10_Science_Technology_Nepali_Part2.pdf": {
+      "bytes": 13591222,
+      "mb": 13.59
+    },
+    "NEB_G10_Social_Studies.pdf": {
+      "bytes": 29385743,
+      "mb": 29.39
+    },
+    "NEB_G10_Social_Studies_2082.pdf": {
+      "bytes": 4368154,
+      "mb": 4.37
+    }
+  }
+}

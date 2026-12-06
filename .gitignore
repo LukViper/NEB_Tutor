@@ -1,0 +1,88 @@
+# Secrets / env
+.env
+.env.*
+!.env.example
+**/.env
+!**/.env.example
+*.pem
+*.key
+credentials*.json
+secrets/
+
+# Python
+**/__pycache__/
+**/*.py[cod]
+**/*$py.class
+**/.pytest_cache/
+**/.mypy_cache/
+**/.ruff_cache/
+**/.coverage
+**/htmlcov/
+**/.venv/
+**/venv/
+**/env/
+*.egg-info/
+.eggs/
+dist-py/
+
+# Backend runtime data (SQLite, FAISS, uploads, OCR temps)
+backend/data/
+backend/**/*.db
+*.db
+*.sqlite
+*.sqlite3
+
+# Local downloads / caches
+.downloads/
+**/tmp/
+**/.cache/
+
+# Flutter / Dart
+mobile/.dart_tool/
+mobile/.flutter-plugins
+mobile/.flutter-plugins-dependencies
+mobile/.packages
+mobile/.pub-cache/
+mobile/.pub/
+mobile/build/
+mobile/.widget_preview/
+mobile/**/doc/api/
+mobile/**/*.iml
+
+# Android
+mobile/android/.gradle/
+mobile/android/local.properties
+mobile/android/captures/
+mobile/android/app/debug/
+mobile/android/app/profile/
+mobile/android/app/release/
+mobile/android/**/key.properties
+mobile/android/**/*.jks
+mobile/android/**/*.keystore
+mobile/android/**/GeneratedPluginRegistrant.java
+
+# Built APK / app bundles (regenerate with flutter build)
+dist/*.apk
+dist/*.aab
+dist/*.ipa
+*.apk
+*.aab
+
+# IDE / OS
+.idea/
+.vscode/
+*.swp
+*~
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Misc
+*.orig
+*.bak
+.claude/

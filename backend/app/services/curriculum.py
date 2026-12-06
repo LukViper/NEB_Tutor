@@ -1,0 +1,512 @@
+"""PDF/document ingestion, chunking, and curriculum organization."""
+
+from __future__ import annotations
+
+import logging
+import re
+import shutil
+from pathlib import Path
+from typing import Any
+
+from pypdf import PdfReader
+from sqlalchemy.orm import Session
+
+from app.config import get_settings
+from app.models import (
+    Chapter,
+    CurriculumDocument,
+    DocumentChunk,
+    DocumentVerification,
+    Subject,
+    Topic,
+)
+from app.services.embeddings import get_vector_store
+
+logger = logging.getLogger(__name__)
+
+CHAPTER_PATTERNS = [
+    re.compile(r"(?im)^\s*chapter\s+(\d+)[:.\s\-]+(.+)$"),
+    re.compile(r"(?im)^\s*unit\s+(\d+)[:.\s\-]+(.+)$"),
+    re.compile(r"(?im)^\s*अध्याय\s+(\d+)[:.\s\-]+(.+)$"),
+]
+
+
+def extract_pdf_pages(file_path: Path) -> list[tuple[int, str]]:
+    """Return list of (1-based page number, text)."""
+    reader = PdfReader(str(file_path))
+    pages: list[tuple[int, str]] = []
+    for i, page in enumerate(reader.pages):
+        text = page.extract_text() or ""
+        pages.append((i + 1, text.strip()))
+    return pages
+
+
+def chunk_text(text: str, chunk_size: int | None = None, overlap: int | None = None) -> list[str]:
+    settings = get_settings()
+    size = chunk_size or settings.chunk_size
+    ov = overlap or settings.chunk_overlap
+    words = text.split()
+    if not words:
+        return []
+    chunks: list[str] = []
+    start = 0
+    while start < len(words):
+        end = min(start + size, len(words))
+        chunk = " ".join(words[start:end]).strip()
+        if chunk:
+            chunks.append(chunk)
+        if end >= len(words):
+            break
+        start = max(end - ov, start + 1)
+    return chunks
+
+
+def detect_chapters(pages: list[tuple[int, str]]) -> list[dict[str, Any]]:
+    """Heuristic chapter detection from page text."""
+    found: list[dict[str, Any]] = []
+    for page_num, text in pages:
+        for line in text.splitlines():
+            for pattern in CHAPTER_PATTERNS:
+                match = pattern.match(line.strip())
+                if match:
+                    found.append(
+                        {
+                            "number": int(match.group(1)),
+                            "title": match.group(2).strip()[:200],
+                            "page_start": page_num,
+                        }
+                    )
+                    break
+    # Deduplicate by number keeping first occurrence
+    by_num: dict[int, dict[str, Any]] = {}
+    for item in found:
+        by_num.setdefault(item["number"], item)
+    ordered = [by_num[k] for k in sorted(by_num)]
+    for i, item in enumerate(ordered):
+        if i + 1 < len(ordered):
+            item["page_end"] = ordered[i + 1]["page_start"] - 1
+        else:
+            item["page_end"] = pages[-1][0] if pages else item["page_start"]
+    return ordered
+
+
+def save_upload(filename: str, content: bytes) -> Path:
+    settings = get_settings()
+    safe = re.sub(r"[^a-zA-Z0-9._\-]", "_", filename)
+    dest = settings.upload_path / safe
+    # Avoid overwrite collisions
+    if dest.exists():
+        stem, suffix = dest.stem, dest.suffix
+        n = 1
+        while dest.exists():
+            dest = settings.upload_path / f"{stem}_{n}{suffix}"
+            n += 1
+    dest.write_bytes(content)
+    return dest
+
+
+def import_document(
+    db: Session,
+    *,
+    file_path: Path,
+    title: str,
+    subject_id: int | None = None,
+    book_title: str | None = None,
+    edition: str | None = None,
+    publication_year: int | None = None,
+    source: str | None = None,
+    is_sample: bool = False,
+    auto_organize: bool = True,
+    verify: bool = False,
+) -> CurriculumDocument:
+    pages = extract_pdf_pages(file_path) if file_path.suffix.lower() == ".pdf" else [(1, file_path.read_text(encoding="utf-8", errors="ignore"))]
+    doc = CurriculumDocument(
+        subject_id=subject_id,
+        title=title,
+        book_title=book_title or title,
+        edition=edition,
+        publication_year=publication_year,
+        source=source,
+        file_path=str(file_path),
+        file_type=file_path.suffix.lstrip(".").lower() or "txt",
+        verification_status=(
+            DocumentVerification.VERIFIED.value if verify else DocumentVerification.PENDING.value
+        ),
+        is_sample=is_sample,
+        page_count=len(pages),
+    )
+    db.add(doc)
+    db.flush()
+
+    chapter_map: dict[int, Chapter] = {}
+    if auto_organize and subject_id:
+        detected = detect_chapters(pages)
+        subject = db.get(Subject, subject_id)
+        for item in detected:
+            existing = (
+                db.query(Chapter)
+                .filter(Chapter.subject_id == subject_id, Chapter.number == item["number"])
+                .first()
+            )
+            if existing:
+                chapter = existing
+            else:
+                chapter = Chapter(
+                    subject_id=subject_id,
+                    number=item["number"],
+                    title_en=item["title"],
+                    page_start=item.get("page_start"),
+                    page_end=item.get("page_end"),
+                    sort_order=item["number"],
+                )
+                db.add(chapter)
+                db.flush()
+                # Default topic per chapter
+                topic = Topic(
+                    chapter_id=chapter.id,
+                    slug=f"ch{item['number']}-overview",
+                    title_en=f"{item['title']} — Overview",
+                    content_status=DocumentVerification.PENDING.value,
+                    sort_order=0,
+                )
+                db.add(topic)
+            chapter_map[item["number"]] = chapter
+
+    store = get_vector_store()
+    texts_to_embed: list[str] = []
+    metas: list[dict[str, Any]] = []
+    chunk_rows: list[DocumentChunk] = []
+
+    for page_num, text in pages:
+        if not text.strip():
+            continue
+        chapter_id = None
+        topic_id = None
+        for num, ch in chapter_map.items():
+            start = ch.page_start or 0
+            end = ch.page_end or 10**9
+            if start <= page_num <= end:
+                chapter_id = ch.id
+                topic = (
+                    db.query(Topic).filter(Topic.chapter_id == ch.id).order_by(Topic.sort_order).first()
+                )
+                if topic:
+                    topic_id = topic.id
+                    if topic.content_status == DocumentVerification.MISSING.value:
+                        topic.content_status = DocumentVerification.PENDING.value
+                break
+
+        for idx, chunk in enumerate(chunk_text(text)):
+            row = DocumentChunk(
+                document_id=doc.id,
+                subject_id=subject_id,
+                chapter_id=chapter_id,
+                topic_id=topic_id,
+                book_title=doc.book_title,
+                edition=doc.edition,
+                page_number=page_num,
+                chunk_index=idx,
+                content=chunk,
+            )
+            db.add(row)
+            db.flush()
+            chunk_rows.append(row)
+            texts_to_embed.append(chunk)
+            metas.append(
+                {
+                    "chunk_id": row.id,
+                    "document_id": doc.id,
+                    "subject_id": subject_id,
+                    "chapter_id": chapter_id,
+                    "topic_id": topic_id,
+                    "book_title": doc.book_title,
+                    "edition": doc.edition,
+                    "page_number": page_num,
+                    "content": chunk,
+                    "is_sample": is_sample,
+                    "verification_status": doc.verification_status,
+                }
+            )
+
+    if texts_to_embed:
+        embedding_ids = store.add(texts_to_embed, metas)
+        for row, eid in zip(chunk_rows, embedding_ids, strict=False):
+            row.embedding_id = eid
+
+    db.commit()
+    db.refresh(doc)
+    logger.info("Imported document %s with %s chunks", doc.id, len(chunk_rows))
+    return doc
+
+
+def verify_document(db: Session, document_id: int, notes: str | None = None) -> CurriculumDocument:
+    from datetime import datetime
+
+    doc = db.get(CurriculumDocument, document_id)
+    if not doc:
+        raise ValueError("Document not found")
+    doc.verification_status = DocumentVerification.VERIFIED.value
+    doc.verified_at = datetime.utcnow()
+    if notes:
+        doc.admin_notes = notes
+    # Mark related topics
+    topic_ids = {
+        c.topic_id for c in db.query(DocumentChunk).filter(DocumentChunk.document_id == document_id).all() if c.topic_id
+    }
+    for tid in topic_ids:
+        topic = db.get(Topic, tid)
+        if topic:
+            topic.content_status = DocumentVerification.VERIFIED.value
+    # Update FAISS meta verification flags
+    store = get_vector_store()
+    for m in store.meta:
+        if m.get("document_id") == document_id:
+            m["verification_status"] = DocumentVerification.VERIFIED.value
+    store.save()
+    db.commit()
+    db.refresh(doc)
+    return doc
+
+
+SAMPLE_SCIENCE_TEXT = """SAMPLE DATA — NOT OFFICIAL CDC CONTENT
+NEB Grade 10 Science — Sample excerpt for development testing only.
+
+Chapter 1: Force and Motion (SAMPLE)
+Force is a push or pull acting on an object that can change its state of rest or motion.
+The SI unit of force is the newton (N). Force can be calculated using F = ma,
+where m is mass in kilograms and a is acceleration in m/s².
+
+Newton's first law of motion states that an object remains at rest or continues in
+uniform motion in a straight line unless acted upon by an external unbalanced force.
+This tendency of objects to resist change in their state of motion is called inertia.
+
+Chapter 1 continued: Photosynthesis (SAMPLE)
+Photosynthesis is the process by which green plants make food (glucose) using carbon dioxide
+and water in the presence of sunlight and chlorophyll, releasing oxygen as a by-product.
+The overall word equation: carbon dioxide + water → glucose + oxygen (sunlight, chlorophyll).
+Essential points for SEE answers: carbon dioxide, water, sunlight, chlorophyll, glucose/food, oxygen.
+"""
+
+
+def _write_sample_file() -> Path:
+    sample_path = Path(__file__).resolve().parents[2] / "sample_data" / "sample_science_grade10.txt"
+    sample_path.parent.mkdir(parents=True, exist_ok=True)
+    sample_path.write_text(SAMPLE_SCIENCE_TEXT, encoding="utf-8")
+    settings = get_settings()
+    dest = settings.upload_path / "sample_science_grade10.txt"
+    shutil.copy(sample_path, dest)
+    return dest
+
+
+def _index_sample_chunks(
+    db: Session,
+    *,
+    subject: Subject,
+    chapter: Chapter,
+    topics: list[Topic],
+    doc: CurriculumDocument,
+) -> None:
+    store = get_vector_store()
+    chunks = chunk_text(SAMPLE_SCIENCE_TEXT, chunk_size=80, overlap=20)
+    topic_by_slug = {t.slug: t for t in topics}
+    for idx, chunk in enumerate(chunks):
+        topic = topics[0]
+        lower = chunk.lower()
+        if "newton" in lower or "inertia" in lower:
+            topic = topic_by_slug["newtons-first-law"]
+        elif "photosynthesis" in lower or "glucose" in lower or "chlorophyll" in lower:
+            topic = topic_by_slug["photosynthesis-sample"]
+        elif "force" in lower or "f = ma" in lower:
+            topic = topic_by_slug["force-definition"]
+        row = DocumentChunk(
+            document_id=doc.id,
+            subject_id=subject.id,
+            chapter_id=chapter.id,
+            topic_id=topic.id,
+            book_title=doc.book_title,
+            edition=doc.edition,
+            page_number=1 if "photosynthesis" not in lower else 3,
+            chunk_index=idx,
+            content=chunk,
+        )
+        db.add(row)
+        db.flush()
+        eids = store.add(
+            [chunk],
+            [
+                {
+                    "chunk_id": row.id,
+                    "document_id": doc.id,
+                    "subject_id": subject.id,
+                    "chapter_id": chapter.id,
+                    "topic_id": topic.id,
+                    "book_title": doc.book_title,
+                    "edition": doc.edition,
+                    "page_number": row.page_number,
+                    "content": chunk,
+                    "is_sample": True,
+                    "verification_status": DocumentVerification.VERIFIED.value,
+                }
+            ],
+        )
+        row.embedding_id = eids[0]
+
+
+def _ensure_shell_subjects(db: Session) -> None:
+    for code, name_en, name_ne, order in [
+        ("MATH-SAMPLE", "Optional Mathematics (SAMPLE shell)", "ऐच्छिक गणित (नमूना)", 2),
+        ("ENG-SAMPLE", "English (SAMPLE shell)", "अंग्रेजी (नमूना)", 3),
+        ("NEP-SAMPLE", "Nepali (SAMPLE shell)", "नेपाली (नमूना)", 4),
+    ]:
+        if not db.query(Subject).filter(Subject.code == code).first():
+            db.add(
+                Subject(
+                    code=code,
+                    name_en=name_en,
+                    name_ne=name_ne,
+                    description="Empty SAMPLE subject shell — import official textbook to populate.",
+                    sort_order=order,
+                )
+            )
+
+
+def seed_sample_curriculum(db: Session, *, force_reindex: bool = False) -> Subject:
+    """Load clearly labelled SAMPLE Science content for development/tests."""
+    store = get_vector_store()
+    existing = db.query(Subject).filter(Subject.code == "SCI-SAMPLE").first()
+    if existing and store.meta and not force_reindex:
+        _ensure_shell_subjects(db)
+        db.commit()
+        return existing
+
+    if existing:
+        for doc in list(existing.documents):
+            db.delete(doc)
+        db.flush()
+        subject = existing
+        chapter = (
+            db.query(Chapter)
+            .filter(Chapter.subject_id == subject.id, Chapter.number == 1)
+            .first()
+        )
+        topics = (
+            db.query(Topic).filter(Topic.chapter_id == chapter.id).order_by(Topic.sort_order).all()
+            if chapter
+            else []
+        )
+        if chapter and len(topics) >= 3:
+            dest = _write_sample_file()
+            doc = CurriculumDocument(
+                subject_id=subject.id,
+                title="SAMPLE Science Grade 10 Excerpt",
+                book_title="SAMPLE Science Grade 10 (Not Official)",
+                edition="SAMPLE-1",
+                publication_year=2024,
+                source="Internal sample data — not CDC",
+                file_path=str(dest),
+                file_type="txt",
+                verification_status=DocumentVerification.VERIFIED.value,
+                is_sample=True,
+                page_count=1,
+                admin_notes="Clearly labelled SAMPLE. Replace with official imported textbooks.",
+            )
+            db.add(doc)
+            db.flush()
+            _index_sample_chunks(db, subject=subject, chapter=chapter, topics=topics, doc=doc)
+            _ensure_shell_subjects(db)
+            db.commit()
+            db.refresh(subject)
+            return subject
+
+    subject = Subject(
+        code="SCI-SAMPLE",
+        name_en="Science (SAMPLE DATA)",
+        name_ne="विज्ञान (नमूना)",
+        description="SAMPLE curriculum content for development only — NOT official CDC textbook text.",
+        sort_order=1,
+    )
+    db.add(subject)
+    db.flush()
+
+    chapter = Chapter(
+        subject_id=subject.id,
+        number=1,
+        title_en="Force and Motion (SAMPLE)",
+        title_ne="बल र गति (नमूना)",
+        learning_objectives="Define force; describe Newton's first law; solve basic F=ma problems. [SAMPLE]",
+        page_start=1,
+        page_end=4,
+        sort_order=1,
+    )
+    db.add(chapter)
+    db.flush()
+
+    topics = [
+        Topic(
+            chapter_id=chapter.id,
+            slug="force-definition",
+            title_en="Definition of Force (SAMPLE)",
+            learning_objectives="State the definition of force and give everyday examples.",
+            definitions="Force is a push or pull acting on an object that can change its state of rest or motion. [SAMPLE]",
+            formulas="F = ma (where F is force, m is mass, a is acceleration) [SAMPLE]",
+            examples="Pushing a cart, kicking a ball, lifting a bag. [SAMPLE]",
+            textbook_page_refs="SAMPLE pp.1-2",
+            content_status=DocumentVerification.VERIFIED.value,
+            sort_order=1,
+        ),
+        Topic(
+            chapter_id=chapter.id,
+            slug="newtons-first-law",
+            title_en="Newton's First Law (SAMPLE)",
+            learning_objectives="Explain inertia and Newton's first law of motion.",
+            definitions=(
+                "Newton's first law: An object remains at rest or in uniform motion in a straight line "
+                "unless acted upon by an external unbalanced force. This property is called inertia. [SAMPLE]"
+            ),
+            examples="A passenger tends to lean forward when a bus suddenly stops. [SAMPLE]",
+            textbook_page_refs="SAMPLE pp.2-3",
+            content_status=DocumentVerification.VERIFIED.value,
+            sort_order=2,
+        ),
+        Topic(
+            chapter_id=chapter.id,
+            slug="photosynthesis-sample",
+            title_en="Photosynthesis (SAMPLE)",
+            learning_objectives="Define photosynthesis and list required conditions.",
+            definitions=(
+                "Photosynthesis is the process by which green plants make food (glucose) using carbon dioxide "
+                "and water in the presence of sunlight and chlorophyll, releasing oxygen. [SAMPLE]"
+            ),
+            formulas="6CO₂ + 6H₂O → C₆H₁₂O₆ + 6O₂ (in presence of sunlight and chlorophyll) [SAMPLE]",
+            examples="A potted plant kept in sunlight produces starch in leaves. [SAMPLE]",
+            textbook_page_refs="SAMPLE pp.3-4",
+            content_status=DocumentVerification.VERIFIED.value,
+            sort_order=3,
+        ),
+    ]
+    for t in topics:
+        db.add(t)
+    db.flush()
+
+    dest = _write_sample_file()
+    doc = CurriculumDocument(
+        subject_id=subject.id,
+        title="SAMPLE Science Grade 10 Excerpt",
+        book_title="SAMPLE Science Grade 10 (Not Official)",
+        edition="SAMPLE-1",
+        publication_year=2024,
+        source="Internal sample data — not CDC",
+        file_path=str(dest),
+        file_type="txt",
+        verification_status=DocumentVerification.VERIFIED.value,
+        is_sample=True,
+        page_count=1,
+        admin_notes="Clearly labelled SAMPLE. Replace with official imported textbooks.",
+    )
+    db.add(doc)
+    db.flush()
+    _index_sample_chunks(db, subject=subject, chapter=chapter, topics=topics, doc=doc)
+    _ensure_shell_subjects(db)
+    db.commit()
+    db.refresh(subject)
+    return subject

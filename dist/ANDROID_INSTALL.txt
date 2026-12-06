@@ -1,0 +1,18 @@
+NEB Tutor Android APK
+====================
+
+APK: /home/luk_viper/TOC/NEB_teacher/dist/NEB_Tutor_1.0.0.apk
+Package ID: np.neb.neb_tutor
+Default API URL baked in: http://172.29.3.255:8000
+
+Also available USB LAN: http://10.39.213.86:8000
+
+Install:
+1. Transfer dist/NEB_Tutor_1.0.0.apk to your Android phone.
+2. Open it and allow install from unknown sources.
+3. Keep this PC online with the backend running (host 0.0.0.0:8000) and NVIDIA_API_KEY set.
+4. Phone must reach this PC on the same network.
+5. If connection fails, open app Settings and set API URL to your PC IP, e.g. http://172.29.3.255:8000
+
+Rebuild command:
+  cd mobile && flutter build apk --release --dart-define=API_BASE_URL=http://<PC_IP>:8000

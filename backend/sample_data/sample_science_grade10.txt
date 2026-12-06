@@ -1,0 +1,17 @@
+SAMPLE DATA — NOT OFFICIAL CDC CONTENT
+NEB Grade 10 Science — Sample excerpt for development testing only.
+
+Chapter 1: Force and Motion (SAMPLE)
+Force is a push or pull acting on an object that can change its state of rest or motion.
+The SI unit of force is the newton (N). Force can be calculated using F = ma,
+where m is mass in kilograms and a is acceleration in m/s².
+
+Newton's first law of motion states that an object remains at rest or continues in
+uniform motion in a straight line unless acted upon by an external unbalanced force.
+This tendency of objects to resist change in their state of motion is called inertia.
+
+Chapter 1 continued: Photosynthesis (SAMPLE)
+Photosynthesis is the process by which green plants make food (glucose) using carbon dioxide
+and water in the presence of sunlight and chlorophyll, releasing oxygen as a by-product.
+The overall word equation: carbon dioxide + water → glucose + oxygen (sunlight, chlorophyll).
+Essential points for SEE answers: carbon dioxide, water, sunlight, chlorophyll, glucose/food, oxygen.

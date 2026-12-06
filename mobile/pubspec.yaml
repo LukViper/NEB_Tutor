@@ -1,0 +1,28 @@
+name: neb_tutor
+description: NEB Grade 10 AI Tutor — curriculum-restricted SEE preparation.
+publish_to: "none"
+version: 1.0.0+1
+
+environment:
+  sdk: ^3.13.3
+
+dependencies:
+  flutter:
+    sdk: flutter
+  cupertino_icons: ^1.0.8
+  http: ^1.2.2
+  provider: ^6.1.2
+  shared_preferences: ^2.3.3
+  image_picker: ^1.1.2
+  file_picker: ^10.3.10
+  path_provider: ^2.1.5
+  intl: ^0.20.2
+  google_fonts: ^6.2.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+
+flutter:
+  uses-material-design: true
