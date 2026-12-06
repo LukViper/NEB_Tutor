@@ -553,18 +553,27 @@ async def create_assessment(
         ] + passages
 
     llm_questions = await _llm_chapter_questions(
-        chapter_title=chapter_title,
+        chapter_title=clean_title,
         subject_name=subject_name,
         passages=passages,
         config=config,
     )
+    # Drop vague meta prompts if the model still emits them
+    if llm_questions:
+        llm_questions = [
+            q
+            for q in llm_questions
+            if "— overview" not in q["prompt"].lower()
+            and " - overview" not in q["prompt"].lower()
+            and "why is" not in q["prompt"].lower()[:20]
+        ] or None
 
     assessment = Assessment(
         student_id=student_id,
         topic_id=topic.id if topic else None,
         subject_id=resolved_subject_id,
         chapter_id=chapter_id,
-        title=title or f"Practice: {chapter_title}",
+        title=title or f"Practice: {clean_title}",
         config_json=config.model_dump_json(),
         total_questions=config.easy + config.medium + config.hard,
         max_score=0.0,
@@ -576,71 +585,45 @@ async def create_assessment(
     order = 0
     max_score = 0.0
 
-    if llm_questions:
-        # Prefer LLM items; pad from fallback bank if counts short
-        by_diff: dict[str, list[dict]] = {"easy": [], "medium": [], "hard": []}
-        for q in llm_questions:
-            by_diff.setdefault(q["difficulty"], []).append(q)
-        bank = (
-            _question_bank_for_topic(topic)
-            if topic
-            else _fallback_bank_from_passages(chapter_title, passages)
-        )
-        for difficulty, count, marks_default in [
-            ("easy", config.easy, config.marks_easy),
-            ("medium", config.medium, config.marks_medium),
-            ("hard", config.hard, config.marks_hard),
-        ]:
-            picked = by_diff.get(difficulty) or []
-            for i in range(count):
-                if i < len(picked):
-                    item = picked[i]
-                    prompt = item["prompt"]
-                    marks = marks_default or item["max_marks"]
-                    points = item.get("expected_points") or []
-                else:
-                    options = bank[difficulty]
-                    prompt, marks, points = options[i % len(options)]
-                    marks = marks_default or marks
-                db.add(
-                    Question(
-                        assessment_id=assessment.id,
-                        prompt=prompt,
-                        difficulty=difficulty,
-                        max_marks=marks,
-                        expected_points_json=json.dumps(points, ensure_ascii=False),
-                        sort_order=order,
-                    )
-                )
-                order += 1
-                max_score += marks
-    else:
-        bank = (
-            _question_bank_for_topic(topic)
-            if topic
-            else _fallback_bank_from_passages(chapter_title, passages)
-        )
-        for difficulty, count, marks_default in [
-            ("easy", config.easy, config.marks_easy),
-            ("medium", config.medium, config.marks_medium),
-            ("hard", config.hard, config.marks_hard),
-        ]:
-            options = bank[difficulty]
-            for i in range(count):
+    # Prefer textbook-passage fallback over generic topic templates
+    bank = (
+        _fallback_bank_from_passages(clean_title, passages)
+        if passages
+        else (_question_bank_for_topic(topic) if topic else _fallback_bank_from_passages(clean_title, []))
+    )
+
+    by_diff: dict[str, list[dict]] = {"easy": [], "medium": [], "hard": []}
+    for q in llm_questions or []:
+        by_diff.setdefault(q["difficulty"], []).append(q)
+
+    for difficulty, count, marks_default in [
+        ("easy", config.easy, config.marks_easy),
+        ("medium", config.medium, config.marks_medium),
+        ("hard", config.hard, config.marks_hard),
+    ]:
+        picked = by_diff.get(difficulty) or []
+        options = bank[difficulty]
+        for i in range(count):
+            if i < len(picked):
+                item = picked[i]
+                prompt = item["prompt"]
+                marks = marks_default or item["max_marks"]
+                points = item.get("expected_points") or []
+            else:
                 prompt, marks, points = options[i % len(options)]
                 marks = marks_default or marks
-                db.add(
-                    Question(
-                        assessment_id=assessment.id,
-                        prompt=prompt,
-                        difficulty=difficulty,
-                        max_marks=marks,
-                        expected_points_json=json.dumps(points, ensure_ascii=False),
-                        sort_order=order,
-                    )
+            db.add(
+                Question(
+                    assessment_id=assessment.id,
+                    prompt=prompt,
+                    difficulty=difficulty,
+                    max_marks=marks,
+                    expected_points_json=json.dumps(points, ensure_ascii=False),
+                    sort_order=order,
                 )
-                order += 1
-                max_score += marks
+            )
+            order += 1
+            max_score += marks
 
     assessment.max_score = max_score
     db.commit()
