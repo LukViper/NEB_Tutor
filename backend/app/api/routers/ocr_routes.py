@@ -35,7 +35,7 @@ async def ocr_confirm(payload: OCRConfirmRequest, db: Session = Depends(get_db))
         topic = db.get(Topic, payload.topic_id)
         if not topic:
             raise HTTPException(404, "Topic not found")
-        assessment = create_assessment(
+        assessment = await create_assessment(
             db, student_id=payload.student_id, topic_id=topic.id, title="OCR answer evaluation"
         )
         question = sorted(assessment.questions, key=lambda q: q.sort_order)[0]

@@ -5,8 +5,17 @@ import '../services/app_state.dart';
 import '../theme/app_theme.dart';
 
 class PracticeScreen extends StatefulWidget {
-  const PracticeScreen({super.key, this.topicId, this.topicTitle, this.embedded = false});
+  const PracticeScreen({
+    super.key,
+    this.subjectId,
+    this.chapterId,
+    this.topicId,
+    this.topicTitle,
+    this.embedded = false,
+  });
 
+  final int? subjectId;
+  final int? chapterId;
   final int? topicId;
   final String? topicTitle;
   final bool embedded;
@@ -23,13 +32,109 @@ class _PracticeScreenState extends State<PracticeScreen> {
   bool _loading = false;
   String? _error;
 
+  int? _subjectId;
+  int? _chapterId;
+  int? _topicId;
+  String? _title;
+
+  @override
+  void initState() {
+    super.initState();
+    _subjectId = widget.subjectId;
+    _chapterId = widget.chapterId;
+    _topicId = widget.topicId;
+    _title = widget.topicTitle;
+  }
+
   List<dynamic> get _questions => (_assessment?['questions'] as List<dynamic>? ?? []);
 
-  Future<void> _start() async {
-    final topicId = widget.topicId;
-    if (topicId == null) {
-      setState(() => _error = 'Pick a topic from Subjects to start practice.');
+  List<Map<String, dynamic>> _officialSubjects(AppState state) {
+    final all = state.subjects.cast<Map<String, dynamic>>();
+    final official = all.where((s) => !(s['code']?.toString().contains('SAMPLE') ?? false)).toList();
+    return official.isNotEmpty ? official : all.toList();
+  }
+
+  Future<void> _pickChapter() async {
+    final state = context.read<AppState>();
+    final subjects = _officialSubjects(state);
+    if (subjects.isEmpty) {
+      setState(() => _error = 'No subjects loaded yet.');
       return;
+    }
+
+    Map<String, dynamic>? subject = subjects.firstWhere(
+      (s) => s['id'] == _subjectId,
+      orElse: () => subjects.first,
+    );
+
+    final chosen = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (context) {
+        return SafeArea(
+          child: SizedBox(
+            height: MediaQuery.of(context).size.height * 0.72,
+            child: ListView(
+              children: [
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 8, 20, 12),
+                  child: Text(
+                    'Practice from a chapter',
+                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                for (final s in subjects) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 12, 20, 4),
+                    child: Text(
+                      s['name_en']?.toString() ?? '',
+                      style: const TextStyle(fontWeight: FontWeight.w700, color: AppTheme.forest),
+                    ),
+                  ),
+                  for (final ch in (s['chapters'] as List<dynamic>? ?? []))
+                    ListTile(
+                      title: Text('Ch ${(ch as Map)['number']}: ${ch['title_en']}'),
+                      subtitle: Text(
+                        ((ch['topics'] as List?)?.isNotEmpty == true)
+                            ? ((ch['topics'] as List).first as Map)['textbook_page_refs']?.toString() ??
+                                'Textbook chapter'
+                            : 'Textbook chapter',
+                      ),
+                      onTap: () => Navigator.pop(context, {
+                        'subject': s,
+                        'chapter': ch,
+                      }),
+                    ),
+                ],
+              ],
+            ),
+          ),
+        );
+      },
+    );
+
+    if (chosen == null) return;
+    final s = chosen['subject'] as Map<String, dynamic>;
+    final ch = chosen['chapter'] as Map<String, dynamic>;
+    final topics = (ch['topics'] as List<dynamic>? ?? []);
+    setState(() {
+      _subjectId = s['id'] as int?;
+      _chapterId = ch['id'] as int?;
+      _topicId = topics.isNotEmpty ? (topics.first as Map)['id'] as int? : null;
+      _title = 'Ch ${ch['number']}: ${ch['title_en']}';
+      _assessment = null;
+      _error = null;
+    });
+  }
+
+  Future<void> _start() async {
+    if (_chapterId == null && _topicId == null) {
+      await _pickChapter();
+      if (_chapterId == null && _topicId == null) {
+        setState(() => _error = 'Pick a chapter to generate textbook practice questions.');
+        return;
+      }
     }
     setState(() {
       _loading = true;
@@ -38,7 +143,12 @@ class _PracticeScreenState extends State<PracticeScreen> {
       _index = 0;
     });
     try {
-      final assessment = await context.read<AppState>().startAssessment(topicId);
+      final assessment = await context.read<AppState>().startAssessment(
+            topicId: _topicId,
+            chapterId: _chapterId,
+            subjectId: _subjectId,
+            title: _title,
+          );
       setState(() => _assessment = assessment);
     } catch (e) {
       setState(() => _error = e.toString());
@@ -99,7 +209,7 @@ class _PracticeScreenState extends State<PracticeScreen> {
     final body = _buildBody(context);
     if (widget.embedded) return body;
     return Scaffold(
-      appBar: AppBar(title: Text(widget.topicTitle ?? 'Practice')),
+      appBar: AppBar(title: Text(_title ?? widget.topicTitle ?? 'Practice')),
       body: body,
     );
   }
@@ -112,20 +222,35 @@ class _PracticeScreenState extends State<PracticeScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              widget.topicTitle ?? 'Topic practice',
+              _title ?? 'Chapter practice',
               style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700),
             ),
             const SizedBox(height: 8),
             const Text(
-              'Default assessment: 1 easy, 2 medium, 3 hard questions. '
-              'Answer before solutions are shown. Scores are estimated for practice only.',
+              'Questions are generated from the selected chapter’s textbook content '
+              '(1 easy, 2 medium, 3 hard). Scores are estimated practice feedback only.',
             ),
             const SizedBox(height: 16),
+            if (_chapterId == null && _topicId == null)
+              OutlinedButton.icon(
+                onPressed: _loading ? null : _pickChapter,
+                icon: const Icon(Icons.menu_book_outlined),
+                label: const Text('Choose chapter'),
+              )
+            else
+              Text('Selected: ${_title ?? 'Chapter'}', style: const TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 12),
             if (_error != null) Text(_error!, style: const TextStyle(color: Colors.red)),
             FilledButton(
               onPressed: _loading ? null : _start,
-              child: _loading ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Text('Start 6-question practice'),
+              child: _loading
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Text('Start chapter practice'),
             ),
+            if (_chapterId != null || _topicId != null) ...[
+              const SizedBox(height: 8),
+              TextButton(onPressed: _loading ? null : _pickChapter, child: const Text('Change chapter')),
+            ],
           ],
         ),
       );

@@ -16,12 +16,16 @@ router = APIRouter(prefix="/assessments", tags=["assessments"])
 
 
 @router.post("", response_model=AssessmentOut)
-def start_assessment(payload: AssessmentCreate, db: Session = Depends(get_db)) -> Assessment:
+async def start_assessment(payload: AssessmentCreate, db: Session = Depends(get_db)) -> Assessment:
+    if not payload.topic_id and not payload.chapter_id:
+        raise HTTPException(400, "topic_id or chapter_id is required")
     try:
-        assessment = create_assessment(
+        assessment = await create_assessment(
             db,
             student_id=payload.student_id,
             topic_id=payload.topic_id,
+            chapter_id=payload.chapter_id,
+            subject_id=payload.subject_id,
             title=payload.title,
             config=payload.config,
         )

@@ -1,4 +1,4 @@
-"""Socratic teaching engine with curriculum-grounded responses."""
+"""Conversational tutor locked to a subject/chapter textbook harness."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from datetime import datetime
 from sqlalchemy.orm import Session
 
 from app.models import (
+    Chapter,
     ConversationMessage,
     LearningSession,
     Subject,
@@ -29,17 +30,18 @@ from app.services.rag import (
 
 logger = logging.getLogger(__name__)
 
-SYSTEM_PROMPT = """You are a patient but demanding personal tutor for Nepal NEB Grade 10 (SEE).
+SYSTEM_PROMPT = """You are a friendly, conversational personal tutor for Nepal NEB Grade 10 (SEE).
 
-STRICT RULES:
-1. Use ONLY the provided CONTEXT from approved Grade 10 materials. Never add outside facts.
-2. If CONTEXT is insufficient, reply exactly with the refusal sentence provided.
-3. Teach like a Socratic tutor: short explanations, then ONE check question.
-4. Keep language Grade-10 appropriate. Support English and Nepali when asked.
-5. For exam prep, mention keywords, structure, and what earns marks — without inventing official schemes.
-6. Never dump long textbook paragraphs. Explain briefly, then check understanding.
-7. Label AI marks as estimated only when scoring.
-8. Greetings / "who are you" / help requests are allowed without CONTEXT. Be brief and invite a Grade 10 topic.
+HARNESS (non-negotiable):
+1. Stay ONLY inside the assigned SUBJECT (and chapter/topic when given).
+2. Use ONLY the provided CONTEXT from approved Grade 10 textbooks. Never invent outside facts.
+3. If CONTEXT cannot support the answer, say you need a textbook-backed question from this subject.
+4. Be conversational and clear: you MAY give direct answers grounded in CONTEXT (definition, steps, formula, example).
+5. After answering, often ask ONE short check question to keep learning active — not every turn must be Socratic-only.
+6. Keep Grade-10 language. Use English or Nepali to match the student.
+7. Cite sources like (Book, p.X) when CONTEXT has page numbers.
+8. If the student drifts to another subject, politely steer them back to the assigned subject.
+9. Never dump long textbook paragraphs; explain in your own words from CONTEXT.
 """
 
 
@@ -61,18 +63,74 @@ def _is_greeting_or_meta(message: str) -> bool:
     return bool(_GREETING_RE.match(text))
 
 
-def _greeting_reply(language: str) -> str:
-    if (language or "en").lower().startswith("ne"):
+def _scope_labels(
+    db: Session,
+    *,
+    subject_id: int | None,
+    chapter_id: int | None,
+    topic_id: int | None,
+) -> tuple[str | None, str | None, str | None]:
+    subject_name = None
+    chapter_name = None
+    topic_name = None
+    if subject_id:
+        subject = db.get(Subject, subject_id)
+        subject_name = subject.name_en if subject else None
+    if chapter_id:
+        chapter = db.get(Chapter, chapter_id)
+        chapter_name = chapter.title_en if chapter else None
+        if chapter and not subject_name:
+            subject = db.get(Subject, chapter.subject_id)
+            subject_name = subject.name_en if subject else None
+    if topic_id:
+        topic = db.get(Topic, topic_id)
+        topic_name = topic.title_en if topic else None
+        if topic and not chapter_name:
+            chapter = db.get(Chapter, topic.chapter_id)
+            chapter_name = chapter.title_en if chapter else None
+            if chapter and not subject_name:
+                subject = db.get(Subject, chapter.subject_id)
+                subject_name = subject.name_en if subject else None
+    return subject_name, chapter_name, topic_name
+
+
+def _greeting_reply(
+    language: str,
+    *,
+    subject_name: str | None,
+    chapter_name: str | None,
+) -> str:
+    ne = (language or "en").lower().startswith("ne")
+    if subject_name and chapter_name:
+        if ne:
+            return (
+                f"नमस्ते! आज हामी {subject_name} — {chapter_name} मा कुरा गर्छौँ। "
+                f"यो अध्यायबाट जे सोध्नुहुन्छ, म पाठ्यपुस्तकअनुसार स्पष्ट जवाफ दिन्छु।"
+            )
         return (
-            "नमस्ते! म तपाईंको NEB कक्षा १० (SEE) ट्युटर हुँ। "
-            "अंग्रेजी, नेपाली, गणित, विज्ञान, सामाजिक, ऐच्छिक गणित वा लेखाबाट "
-            "कुनै विषय/पाठ सोध्नुहोस् — म स्वीकृत पाठ्यपुस्तकबाट मात्र सिकाउँछु।"
+            f"Hi! We're studying {subject_name} — {chapter_name}. "
+            f"Ask anything from this chapter; I'll answer from the textbook and check your understanding."
+        )
+    if subject_name:
+        if ne:
+            return (
+                f"नमस्ते! म अहिले {subject_name} मा मात्र सघाउँछु। "
+                f"कुन अध्याय/विषयवस्तु बुझ्न चाहनुहुन्छ?"
+            )
+        return (
+            f"Hi! Right now I'll stay with {subject_name} only. "
+            f"Which chapter or idea should we talk through?"
+        )
+    if ne:
+        return (
+            "नमस्ते! म तपाईंको NEB कक्षा १० ट्युटर हुँ। "
+            "Subjects बाट एउटा विषय छान्नुहोस्, अनि त्यस विषयको पाठ्यपुस्तकभित्र कुरा गरौँ।"
         )
     return (
-        "Hi! I'm your NEB Grade 10 (SEE) tutor. "
-        "Ask about English, Nepali, Math, Science, Social, Optional Math, or Account — "
-        "I'll teach only from the approved textbooks. What topic should we start with?"
+        "Hi! I'm your NEB Grade 10 tutor. "
+        "Pick a subject from Subjects first — then we'll chat only inside that textbook."
     )
+
 
 PHASE_ORDER = [
     TeachingPhase.UNDERSTAND.value,
@@ -83,26 +141,35 @@ PHASE_ORDER = [
 ]
 
 
-def _next_phase(current: str) -> str:
-    try:
-        idx = PHASE_ORDER.index(current)
-        return PHASE_ORDER[min(idx + 1, len(PHASE_ORDER) - 1)]
-    except ValueError:
-        return TeachingPhase.EXPLAIN.value
-
-
 def _infer_phase(message: str, current: str, turn_count: int) -> str:
     lower = message.lower()
-    if any(w in lower for w in ("practice", "test me", "assessment", "quiz")):
+    if any(w in lower for w in ("practice", "test me", "assessment", "quiz", "question set")):
         return TeachingPhase.PRACTICE.value
     if any(w in lower for w in ("exam", "marks", "how to write", "model answer", "keyword")):
         return TeachingPhase.EXAM_PREP.value
-    if turn_count <= 1:
+    # Direct "what is / explain / define" → answer from book
+    if any(
+        w in lower
+        for w in (
+            "what is",
+            "what's",
+            "define",
+            "explain",
+            "describe",
+            "how do",
+            "how does",
+            "why",
+            "formula",
+            "के हो",
+            "बताउ",
+            "व्याख्या",
+        )
+    ):
+        return TeachingPhase.EXPLAIN.value
+    if turn_count <= 0:
         return TeachingPhase.UNDERSTAND.value
     if current == TeachingPhase.UNDERSTAND.value:
         return TeachingPhase.EXPLAIN.value
-    if current == TeachingPhase.EXPLAIN.value:
-        return TeachingPhase.CHECK.value
     return current
 
 
@@ -118,27 +185,35 @@ def get_or_create_session(
     if session_id:
         session = db.get(LearningSession, session_id)
         if session and session.student_id == student_id:
+            # Keep harness ids fresh when client sends them
+            if subject_id and not session.subject_id:
+                session.subject_id = subject_id
+            if chapter_id and not session.chapter_id:
+                session.chapter_id = chapter_id
+            if topic_id and not session.topic_id:
+                session.topic_id = topic_id
+            db.commit()
+            db.refresh(session)
             return session
-    # Resume active session for same topic if present
+
     q = db.query(LearningSession).filter(
         LearningSession.student_id == student_id,
         LearningSession.is_active.is_(True),
     )
     if topic_id:
         q = q.filter(LearningSession.topic_id == topic_id)
+    elif chapter_id:
+        q = q.filter(LearningSession.chapter_id == chapter_id)
+    elif subject_id:
+        q = q.filter(LearningSession.subject_id == subject_id)
     session = q.order_by(LearningSession.last_interaction_at.desc()).first()
     if session:
         return session
 
-    title = "Tutoring session"
-    if topic_id:
-        topic = db.get(Topic, topic_id)
-        if topic:
-            title = topic.title_en
-    elif subject_id:
-        subject = db.get(Subject, subject_id)
-        if subject:
-            title = f"{subject.name_en} tutoring"
+    subject_name, chapter_name, topic_name = _scope_labels(
+        db, subject_id=subject_id, chapter_id=chapter_id, topic_id=topic_id
+    )
+    title = topic_name or chapter_name or (f"{subject_name} tutoring" if subject_name else "Tutoring session")
     session = LearningSession(
         student_id=student_id,
         subject_id=subject_id,
@@ -152,6 +227,27 @@ def get_or_create_session(
     db.commit()
     db.refresh(session)
     return session
+
+
+def _resolve_scope_ids(
+    db: Session,
+    *,
+    subject_id: int | None,
+    chapter_id: int | None,
+    topic_id: int | None,
+) -> tuple[int | None, int | None, int | None]:
+    """Fill subject/chapter from topic or chapter when only a child id is known."""
+    if topic_id:
+        topic = db.get(Topic, topic_id)
+        if topic:
+            chapter_id = chapter_id or topic.chapter_id
+            if topic.chapter:
+                subject_id = subject_id or topic.chapter.subject_id
+    if chapter_id and not subject_id:
+        chapter = db.get(Chapter, chapter_id)
+        if chapter:
+            subject_id = chapter.subject_id
+    return subject_id, chapter_id, topic_id
 
 
 def _update_progress(db: Session, student_id: int, topic_id: int | None, phase: str) -> None:
@@ -178,16 +274,16 @@ def _update_progress(db: Session, student_id: int, topic_id: int | None, phase: 
     progress.attempts = (progress.attempts or 0) + 1
     if phase == TeachingPhase.PRACTICE.value:
         progress.status = TopicStatus.PRACTICING.value
-        progress.next_recommended_activity = "Complete practice assessment"
+        progress.next_recommended_activity = "Complete chapter practice assessment"
     elif phase == TeachingPhase.CHECK.value:
         progress.status = TopicStatus.LEARNING.value
         progress.next_recommended_activity = "Answer check question"
     elif phase == TeachingPhase.EXAM_PREP.value:
-        progress.next_recommended_activity = "Write a 2-mark exam-style answer"
+        progress.next_recommended_activity = "Write a SEE-style answer from this chapter"
     else:
         if progress.status == TopicStatus.NOT_STARTED.value:
             progress.status = TopicStatus.LEARNING.value
-        progress.next_recommended_activity = "Continue Socratic tutoring"
+        progress.next_recommended_activity = "Continue textbook-grounded tutoring"
     db.commit()
 
 
@@ -202,17 +298,27 @@ async def handle_tutor_message(
     topic_id: int | None = None,
     language: str = "en",
 ) -> TutorMessageResponse:
+    subject_id, chapter_id, topic_id = _resolve_scope_ids(
+        db, subject_id=subject_id, chapter_id=chapter_id, topic_id=topic_id
+    )
     session = get_or_create_session(
         db,
         student_id=student_id,
         session_id=session_id,
-        subject_id=subject_id or None,
+        subject_id=subject_id,
         chapter_id=chapter_id,
         topic_id=topic_id,
     )
     subject_id = subject_id or session.subject_id
     chapter_id = chapter_id or session.chapter_id
     topic_id = topic_id or session.topic_id
+    subject_id, chapter_id, topic_id = _resolve_scope_ids(
+        db, subject_id=subject_id, chapter_id=chapter_id, topic_id=topic_id
+    )
+
+    subject_name, chapter_name, topic_name = _scope_labels(
+        db, subject_id=subject_id, chapter_id=chapter_id, topic_id=topic_id
+    )
 
     turn_count = db.query(ConversationMessage).filter(ConversationMessage.session_id == session.id).count()
     phase = _infer_phase(message, session.teaching_phase, turn_count)
@@ -227,32 +333,58 @@ async def handle_tutor_message(
     db.commit()
 
     if _is_greeting_or_meta(message):
-        reply = _greeting_reply(language)
-        used_live = False
-        refusal = False
-        grounded = True
-        sources: list[SourceReference] = []
-        new_phase = TeachingPhase.UNDERSTAND.value
+        reply = _greeting_reply(language, subject_name=subject_name, chapter_name=chapter_name)
         tutor_msg = ConversationMessage(
             session_id=session.id,
             role="tutor",
             content=reply,
-            teaching_phase=new_phase,
+            teaching_phase=TeachingPhase.UNDERSTAND.value,
             sources_json="[]",
             metadata_json=json.dumps({"used_live_model": False, "grounded": True, "greeting": True}),
         )
         db.add(tutor_msg)
-        session.teaching_phase = new_phase
+        session.teaching_phase = TeachingPhase.UNDERSTAND.value
+        session.last_interaction_at = datetime.utcnow()
+        db.commit()
+        follow = (
+            f"What in {chapter_name or subject_name or 'Grade 10'} should we cover?"
+            if (subject_name or chapter_name)
+            else "Which subject should we open from Subjects?"
+        )
+        return TutorMessageResponse(
+            session_id=session.id,
+            reply=reply,
+            teaching_phase=TeachingPhase.UNDERSTAND.value,
+            sources=[],
+            grounded=True,
+            refusal=False,
+            follow_up_question=follow,
+        )
+
+    if not subject_id:
+        reply = (
+            "Please open a subject (or chapter) from Subjects first. "
+            "I'll stay inside that textbook only and answer from its chapters."
+        )
+        tutor_msg = ConversationMessage(
+            session_id=session.id,
+            role="tutor",
+            content=reply,
+            teaching_phase=TeachingPhase.UNDERSTAND.value,
+            sources_json="[]",
+            metadata_json=json.dumps({"used_live_model": False, "grounded": False, "needs_subject": True}),
+        )
+        db.add(tutor_msg)
         session.last_interaction_at = datetime.utcnow()
         db.commit()
         return TutorMessageResponse(
             session_id=session.id,
             reply=reply,
-            teaching_phase=new_phase,
+            teaching_phase=TeachingPhase.UNDERSTAND.value,
             sources=[],
-            grounded=True,
-            refusal=False,
-            follow_up_question="What Grade 10 topic should we study?",
+            grounded=False,
+            refusal=True,
+            follow_up_question="Open Subjects → pick a chapter → Tutor",
         )
 
     passages = retrieve_passages(
@@ -261,8 +393,8 @@ async def handle_tutor_message(
         chapter_id=chapter_id,
         topic_id=topic_id,
         verified_only=True,
+        lock_subject=True,
     )
-    # Pull topic definitions only when the question relates to that topic
     if topic_id:
         from app.services.rag import _tokenize
 
@@ -272,7 +404,9 @@ async def handle_tutor_message(
                 filter(None, [topic.title_en, topic.definitions, topic.formulas, topic.examples])
             ).lower()
             q_tokens = _tokenize(message)
-            related = sum(1 for t in q_tokens if t in topic_blob) >= max(1, len(q_tokens) // 5) if q_tokens else False
+            related = (
+                sum(1 for t in q_tokens if t in topic_blob) >= max(1, len(q_tokens) // 5) if q_tokens else False
+            )
             if related:
                 passages = [
                     {
@@ -290,60 +424,71 @@ async def handle_tutor_message(
                 ] + passages
 
     grounded = is_grounding_sufficient(passages, message)
+    # Within a locked subject, allow slightly softer grounding if we have solid subject hits
+    if not grounded and passages and subject_id:
+        top = passages[0]
+        if top.get("subject_id") == subject_id and float(top.get("score") or 0) >= 0.2:
+            grounded = True
     sources = to_source_refs(passages) if grounded else []
 
     if not grounded:
+        scope = chapter_name or subject_name or "this subject"
         reply = (
-            f"{REFUSAL_MESSAGE}\n\n"
-            "Try asking a Grade 10 textbook question, e.g. "
-            "“What is photosynthesis?”, “Explain Newton’s first law”, or pick a subject first."
+            f"I can only teach from the approved {scope} textbook material I have loaded. "
+            f"Try a question from this chapter/subject (definitions, examples, formulas, processes). "
+            f"{REFUSAL_MESSAGE}"
         )
         used_live = False
         refusal = True
     else:
-        context = build_context_block(passages[:5])
+        context = build_context_block(passages[:6])
         history = (
             db.query(ConversationMessage)
             .filter(ConversationMessage.session_id == session.id)
             .order_by(ConversationMessage.id.desc())
-            .limit(8)
+            .limit(10)
             .all()
         )
         history = list(reversed(history))
-        history_text = "\n".join(f"{m.role.upper()}: {m.content}" for m in history[-6:])
+        history_text = "\n".join(f"{m.role.upper()}: {m.content}" for m in history[-8:])
 
         phase_instruction = {
             TeachingPhase.UNDERSTAND.value: (
-                "Phase UNDERSTAND: Clarify which concept is confusing. Ask one clarifying question. "
-                "Do not fully explain yet."
+                "Clarify the student's goal briefly, then start answering from CONTEXT. "
+                "Ask at most one short clarifying question if needed."
             ),
             TeachingPhase.EXPLAIN.value: (
-                "Phase EXPLAIN: Give a short Grade-10 explanation using CONTEXT only. "
-                "Use a simple analogy if helpful. End with one check question."
+                "Give a clear conversational explanation using CONTEXT only. "
+                "Include definition/key points/formula/example as relevant. "
+                "End with one short check question."
             ),
             TeachingPhase.CHECK.value: (
-                "Phase CHECK: Evaluate the student's latest answer against CONTEXT. "
-                "If wrong, identify the misconception, give a simpler example, ask another question. "
-                "Do not reveal a full final answer unless they are clearly stuck after multiple tries."
+                "Respond to the student's answer using CONTEXT. Affirm what is right, "
+                "correct gently with textbook ideas, then either deepen or ask one follow-up."
             ),
             TeachingPhase.EXAM_PREP.value: (
-                "Phase EXAM PREP: Explain how this may be asked in SEE, keywords examiners expect, "
-                "answer structure, essential points, and whether diagram/formula is needed. "
-                "Remind that any marks guidance is estimated practice feedback."
+                "Show how this chapter idea may appear in SEE: keywords, structure, essential points. "
+                "Stay inside CONTEXT. Marks guidance is estimated practice only."
             ),
             TeachingPhase.PRACTICE.value: (
-                "Phase PRACTICE: Pose ONE practice question aligned to CONTEXT. Wait for the answer. "
-                "Do not reveal the solution yet."
+                "Pose ONE practice question from THIS chapter CONTEXT only. Wait for the answer."
             ),
-        }.get(phase, "Teach using CONTEXT only.")
+        }.get(phase, "Answer using CONTEXT only, stay in the assigned subject/chapter.")
+
+        scope_line = f"ASSIGNED_SUBJECT: {subject_name or subject_id}"
+        if chapter_name:
+            scope_line += f"\nASSIGNED_CHAPTER: {chapter_name}"
+        if topic_name:
+            scope_line += f"\nASSIGNED_TOPIC: {topic_name}"
 
         prompt = f"""LANGUAGE: {language}
+{scope_line}
 TEACHING_PHASE: {phase}
 {phase_instruction}
 
 REFUSAL_IF_NEEDED: {REFUSAL_MESSAGE}
 
-CONTEXT:
+CONTEXT (approved textbook only — stay inside this harness):
 {context}
 
 RECENT_DIALOGUE:
@@ -351,20 +496,19 @@ RECENT_DIALOGUE:
 
 STUDENT: {message}
 
-Reply as the tutor. Cite sources like (Book, p.X) when possible. Keep response concise.
+Reply conversationally as the tutor for this subject/chapter only. Cite (Book, p.X) when possible.
 """
         inference = get_inference()
-        reply, used_live = await inference.generate(prompt, system=SYSTEM_PROMPT, temperature=0.35)
+        reply, used_live = await inference.generate(prompt, system=SYSTEM_PROMPT, temperature=0.45)
         refusal = False
         if REFUSAL_MESSAGE[:40] in reply:
             refusal = True
             grounded = False
 
-    # Advance phase lightly after explain
     new_phase = phase
     if grounded and phase == TeachingPhase.EXPLAIN.value and "?" in reply:
         new_phase = TeachingPhase.CHECK.value
-    elif grounded and phase == TeachingPhase.UNDERSTAND.value and turn_count >= 1:
+    elif grounded and phase == TeachingPhase.UNDERSTAND.value:
         new_phase = TeachingPhase.EXPLAIN.value
 
     follow_up = None
@@ -378,14 +522,24 @@ Reply as the tutor. Cite sources like (Book, p.X) when possible. Keep response c
         content=reply,
         teaching_phase=new_phase,
         sources_json=json.dumps([s.model_dump() for s in sources], ensure_ascii=False),
-        metadata_json=json.dumps({"used_live_model": used_live, "grounded": grounded}),
+        metadata_json=json.dumps(
+            {
+                "used_live_model": used_live if grounded else False,
+                "grounded": grounded,
+                "subject_id": subject_id,
+                "chapter_id": chapter_id,
+                "topic_id": topic_id,
+            }
+        ),
     )
     db.add(tutor_msg)
     session.teaching_phase = new_phase
     session.last_interaction_at = datetime.utcnow()
-    if not session.subject_id and subject_id:
+    if subject_id:
         session.subject_id = subject_id
-    if not session.topic_id and topic_id:
+    if chapter_id:
+        session.chapter_id = chapter_id
+    if topic_id:
         session.topic_id = topic_id
     db.commit()
 

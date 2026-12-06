@@ -57,6 +57,17 @@ def _lexical_fallback(
     return scored[:top_k]
 
 
+def _filter_verified(results: list[dict[str, Any]], *, verified_only: bool) -> list[dict[str, Any]]:
+    if verified_only:
+        return [
+            r
+            for r in results
+            if r.get("verification_status") == DocumentVerification.VERIFIED.value
+            and not r.get("is_sample")
+        ]
+    return [r for r in results if not r.get("is_sample")]
+
+
 def retrieve_passages(
     query: str,
     *,
@@ -65,38 +76,67 @@ def retrieve_passages(
     topic_id: int | None = None,
     verified_only: bool = True,
     top_k: int | None = None,
+    lock_subject: bool = True,
 ) -> list[dict[str, Any]]:
+    """Retrieve textbook passages.
+
+    Broadening order when empty: topic → chapter → subject.
+    When ``lock_subject`` and ``subject_id`` are set, never leave that subject.
+    """
     settings = get_settings()
     k = top_k or settings.retrieval_top_k
     store = get_vector_store()
-    filters: dict[str, Any] = {}
+
+    filter_ladder: list[dict[str, Any]] = []
     if topic_id:
-        filters["topic_id"] = topic_id
-    elif chapter_id:
-        filters["chapter_id"] = chapter_id
-    elif subject_id:
-        filters["subject_id"] = subject_id
+        filter_ladder.append({"topic_id": topic_id})
+    if chapter_id:
+        filter_ladder.append({"chapter_id": chapter_id})
+    if subject_id:
+        filter_ladder.append({"subject_id": subject_id})
+    if not filter_ladder:
+        filter_ladder.append({})
 
-    results = store.search(query, top_k=k, filters=filters or None)
-    if not results and filters:
-        # Broaden search if topic-filtered retrieval is empty
-        results = store.search(query, top_k=k)
+    results: list[dict[str, Any]] = []
+    for filters in filter_ladder:
+        results = _filter_verified(
+            store.search(query, top_k=k, filters=filters or None),
+            verified_only=verified_only,
+        )
+        if results:
+            break
+        results = _lexical_fallback(
+            query, top_k=k, filters=filters or None, verified_only=verified_only
+        )
+        if results:
+            break
 
-    if verified_only:
-        results = [
-            r
-            for r in results
-            if r.get("verification_status") == DocumentVerification.VERIFIED.value
-            and not r.get("is_sample")
-        ]
-    else:
-        results = [r for r in results if not r.get("is_sample")]
-
-    if not results:
-        results = _lexical_fallback(query, top_k=k, filters=filters or None, verified_only=verified_only)
-        if not results and filters:
+    # Only leave the subject harness when explicitly unlocked and still empty
+    if not results and not (lock_subject and subject_id):
+        results = _filter_verified(store.search(query, top_k=k), verified_only=verified_only)
+        if not results:
             results = _lexical_fallback(query, top_k=k, filters=None, verified_only=verified_only)
     return results
+
+
+def chapter_passages_for_practice(
+    *,
+    subject_id: int | None,
+    chapter_id: int | None,
+    topic_id: int | None,
+    query: str,
+    top_k: int = 12,
+) -> list[dict[str, Any]]:
+    """Pull a richer set of chapter/subject passages for question writing."""
+    return retrieve_passages(
+        query,
+        subject_id=subject_id,
+        chapter_id=chapter_id,
+        topic_id=topic_id,
+        verified_only=True,
+        top_k=top_k,
+        lock_subject=True,
+    )
 
 
 def to_source_refs(passages: list[dict[str, Any]]) -> list[SourceReference]:

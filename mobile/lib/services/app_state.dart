@@ -112,10 +112,18 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
   }
 
-  Future<Map<String, dynamic>> startAssessment(int topicId) async {
+  Future<Map<String, dynamic>> startAssessment({
+    int? topicId,
+    int? chapterId,
+    int? subjectId,
+    String? title,
+  }) async {
     return await client.post('/api/assessments', body: {
       'student_id': student!['id'],
-      'topic_id': topicId,
+      if (topicId != null) 'topic_id': topicId,
+      if (chapterId != null) 'chapter_id': chapterId,
+      if (subjectId != null) 'subject_id': subjectId,
+      if (title != null) 'title': title,
     }) as Map<String, dynamic>;
   }
 

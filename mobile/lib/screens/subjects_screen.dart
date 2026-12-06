@@ -24,11 +24,17 @@ class SubjectsScreen extends StatelessWidget {
       );
     }
 
+    final official = state.subjects
+        .cast<Map<String, dynamic>>()
+        .where((s) => !(s['code']?.toString().contains('SAMPLE') ?? false))
+        .toList();
+    final list = official.isNotEmpty ? official : state.subjects.cast<Map<String, dynamic>>().toList();
+
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-      itemCount: state.subjects.length,
+      itemCount: list.length,
       itemBuilder: (context, index) {
-        final subject = state.subjects[index] as Map<String, dynamic>;
+        final subject = list[index];
         final chapters = (subject['chapters'] as List<dynamic>? ?? []);
         return Card(
           margin: const EdgeInsets.only(bottom: 12),
@@ -36,6 +42,21 @@ class SubjectsScreen extends StatelessWidget {
             title: Text(subject['name_en']?.toString() ?? '', style: const TextStyle(fontWeight: FontWeight.w700)),
             subtitle: Text(subject['name_ne']?.toString() ?? subject['code']?.toString() ?? ''),
             children: [
+              ListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                leading: const Icon(Icons.chat_bubble_outline),
+                title: const Text('Chat with tutor (this subject only)'),
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => TutorScreen(
+                        subjectId: subject['id'] as int,
+                        topicTitle: subject['name_en']?.toString(),
+                      ),
+                    ),
+                  );
+                },
+              ),
               for (final ch in chapters)
                 _ChapterTile(subject: subject, chapter: ch as Map<String, dynamic>),
               if (chapters.isEmpty)
@@ -70,10 +91,62 @@ class _ChapterTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final topics = (chapter['topics'] as List<dynamic>? ?? []);
+    final firstTopic = topics.isNotEmpty ? topics.first as Map<String, dynamic> : null;
+    final pageRefs = firstTopic?['textbook_page_refs']?.toString();
     return ExpansionTile(
       tilePadding: const EdgeInsets.symmetric(horizontal: 20),
       title: Text('Ch ${chapter['number']}: ${chapter['title_en']}'),
+      subtitle: Text(
+        [
+          if (pageRefs != null && pageRefs.isNotEmpty) pageRefs,
+          '${topics.length} topic(s)',
+        ].join(' · '),
+      ),
       children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+          child: Row(
+            children: [
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => TutorScreen(
+                          subjectId: subject['id'] as int,
+                          chapterId: chapter['id'] as int,
+                          topicId: firstTopic?['id'] as int?,
+                          topicTitle: 'Ch ${chapter['number']}: ${chapter['title_en']}',
+                        ),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.school_outlined, size: 18),
+                  label: const Text('Tutor'),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: () {
+                    Navigator.of(context).push(
+                      MaterialPageRoute(
+                        builder: (_) => PracticeScreen(
+                          subjectId: subject['id'] as int,
+                          chapterId: chapter['id'] as int,
+                          topicId: firstTopic?['id'] as int?,
+                          topicTitle: 'Ch ${chapter['number']}: ${chapter['title_en']}',
+                        ),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.quiz_outlined, size: 18),
+                  label: const Text('Practice'),
+                ),
+              ),
+            ],
+          ),
+        ),
         for (final t in topics)
           ListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 28),
@@ -96,7 +169,12 @@ class _ChapterTile extends StatelessWidget {
                 } else if (value == 'practice') {
                   Navigator.of(context).push(
                     MaterialPageRoute(
-                      builder: (_) => PracticeScreen(topicId: t['id'] as int, topicTitle: t['title_en']?.toString()),
+                      builder: (_) => PracticeScreen(
+                        subjectId: subject['id'] as int,
+                        chapterId: chapter['id'] as int,
+                        topicId: t['id'] as int,
+                        topicTitle: t['title_en']?.toString(),
+                      ),
                     ),
                   );
                 }

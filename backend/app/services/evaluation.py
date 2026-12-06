@@ -94,11 +94,14 @@ async def evaluate_answer(
         topic = db.get(Topic, question.assessment.topic_id)
 
     query = f"{question.prompt}\n{answer_text}"
+    assessment = question.assessment
     passages = retrieve_passages(
         query,
-        subject_id=question.assessment.subject_id if question.assessment else None,
+        subject_id=assessment.subject_id if assessment else None,
+        chapter_id=assessment.chapter_id if assessment else None,
         topic_id=topic.id if topic else None,
         verified_only=True,
+        lock_subject=True,
     )
     if topic and topic.definitions:
         passages = [
@@ -292,65 +295,240 @@ If CONTEXT cannot support evaluation, set estimated_score to null and missing_po
 
 
 def _question_bank_for_topic(topic: Topic) -> dict[str, list[tuple[str, float, list[str]]]]:
-    """Generate practice prompts from topic metadata (SAMPLE-safe)."""
+    """Fallback practice prompts from topic metadata (SAMPLE-safe)."""
     title = topic.title_en
     defs = topic.definitions or f"Key ideas about {title}"
     points = extract_expected_points(topic, [])
+    label = title.split("(")[0].strip()
     easy = [
-        (f"Define: {title.split('(')[0].strip()}.", 1.0, points[:2] or [defs[:120]]),
-        (f"List two everyday examples related to {title.split('(')[0].strip()}.", 1.0, points[:2]),
+        (f"Define: {label}.", 1.0, points[:2] or [defs[:120]]),
+        (f"List two everyday examples related to {label}.", 1.0, points[:2]),
     ]
     medium = [
-        (f"Explain {title.split('(')[0].strip()} in your own words with one example.", 2.0, points[:3] or [defs]),
-        (f"Why is {title.split('(')[0].strip()} important? Give textbook-based reasons.", 2.0, points[:3]),
+        (f"Explain {label} in your own words with one example.", 2.0, points[:3] or [defs]),
+        (f"Why is {label} important? Give textbook-based reasons.", 2.0, points[:3]),
+        (f"State the essential points examiners expect when asking about {label}.", 2.0, points[:4]),
+    ]
+    hard = [
         (
-            f"State the essential points examiners expect when asking about {title.split('(')[0].strip()}.",
+            f"Write a full SEE-style answer on {label} (include definition, key points, and example/formula if needed).",
+            4.0,
+            points or [defs],
+        ),
+        (
+            f"A student wrote a short incomplete answer about {label}. Write an improved full-mark response.",
+            4.0,
+            points or [defs],
+        ),
+        (f"Distinguish related ideas and explain common mistakes about {label}.", 4.0, points or [defs]),
+    ]
+    return {"easy": easy, "medium": medium, "hard": hard}
+
+
+def _fallback_bank_from_passages(
+    chapter_title: str,
+    passages: list[dict],
+) -> dict[str, list[tuple[str, float, list[str]]]]:
+    snippets = []
+    for p in passages[:8]:
+        content = (p.get("content") or "").strip()
+        if len(content) > 40:
+            snippets.append(content)
+    if not snippets:
+        snippets = [f"Key ideas from {chapter_title}"]
+
+    def pts(text: str) -> list[str]:
+        parts = [s.strip() for s in re.split(r"[.;]\s+", text) if len(s.strip()) > 20]
+        return parts[:4] or [text[:160]]
+
+    easy = [
+        (f"From the chapter “{chapter_title}”, define the main idea in: {snippets[0][:110]}…", 1.0, pts(snippets[0])),
+        (
+            f"List two important facts from “{chapter_title}” based on the textbook.",
+            1.0,
+            pts(snippets[min(1, len(snippets) - 1)]),
+        ),
+    ]
+    medium = [
+        (
+            f"Explain a key concept from “{chapter_title}” in your own words with one textbook example.",
             2.0,
-            points[:4],
+            pts(snippets[min(2, len(snippets) - 1)]),
+        ),
+        (
+            f"Why does the textbook emphasize this idea in “{chapter_title}”? Give reasons from the chapter.",
+            2.0,
+            pts(snippets[min(3, len(snippets) - 1)]),
+        ),
+        (
+            f"Write the essential SEE points for a 2-mark question on “{chapter_title}”.",
+            2.0,
+            pts(snippets[0]),
         ),
     ]
     hard = [
         (
-            f"Write a full SEE-style answer on {title.split('(')[0].strip()} (include definition, "
-            f"key points, and example/formula if needed).",
+            f"Write a full SEE-style answer (definition + points + example/formula if any) from “{chapter_title}”.",
             4.0,
-            points or [defs],
+            pts(snippets[0]),
         ),
         (
-            f"A student wrote a short incomplete answer about {title.split('(')[0].strip()}. "
-            f"Write an improved full-mark response.",
+            f"Compare or distinguish two related ideas taught in “{chapter_title}” using textbook language.",
             4.0,
-            points or [defs],
+            pts(snippets[min(1, len(snippets) - 1)]),
         ),
         (
-            f"Distinguish related ideas and explain common mistakes about {title.split('(')[0].strip()}.",
+            f"A student gave an incomplete answer about “{chapter_title}”. Write an improved full-mark response.",
             4.0,
-            points or [defs],
+            pts(snippets[min(2, len(snippets) - 1)]),
         ),
     ]
     return {"easy": easy, "medium": medium, "hard": hard}
 
 
-def create_assessment(
+async def _llm_chapter_questions(
+    *,
+    chapter_title: str,
+    subject_name: str | None,
+    passages: list[dict],
+    config: AssessmentConfig,
+) -> list[dict] | None:
+    """Ask the model for SEE-style questions answerable only from chapter CONTEXT."""
+    if not passages:
+        return None
+    context = build_context_block(passages[:10])
+    need = [
+        ("easy", config.easy, config.marks_easy),
+        ("medium", config.medium, config.marks_medium),
+        ("hard", config.hard, config.marks_hard),
+    ]
+    spec = ", ".join(f"{count} {diff} ({marks} marks each)" for diff, count, marks in need if count > 0)
+    prompt = f"""Create SEE Grade 10 practice questions STRICTLY from this textbook chapter.
+
+SUBJECT: {subject_name or 'Grade 10'}
+CHAPTER: {chapter_title}
+NEEDED: {spec}
+
+CONTEXT:
+{context}
+
+Rules:
+- Every question must be answerable only from CONTEXT.
+- Cover different parts of the chapter (not the same sentence repeated).
+- Use clear Grade-10 exam wording.
+- Return JSON only:
+{{"questions":[{{"difficulty":"easy|medium|hard","prompt":"...","max_marks":number,"expected_points":["..."]}}]}}
+"""
+    try:
+        text, _live = await get_inference().generate(
+            prompt,
+            system="Return valid JSON only. Questions must stay inside the chapter CONTEXT.",
+            temperature=0.4,
+            max_tokens=1600,
+        )
+        match = re.search(r"\{.*\}", text, re.DOTALL)
+        if not match:
+            return None
+        data = json.loads(match.group(0))
+        questions = data.get("questions") or []
+        cleaned: list[dict] = []
+        for q in questions:
+            prompt_text = (q.get("prompt") or "").strip()
+            if len(prompt_text) < 12:
+                continue
+            diff = (q.get("difficulty") or "medium").lower()
+            if diff not in {"easy", "medium", "hard"}:
+                diff = "medium"
+            marks = float(q.get("max_marks") or (1 if diff == "easy" else 2 if diff == "medium" else 4))
+            points = q.get("expected_points") or []
+            if isinstance(points, str):
+                points = [points]
+            cleaned.append(
+                {
+                    "difficulty": diff,
+                    "prompt": prompt_text,
+                    "max_marks": marks,
+                    "expected_points": [str(p) for p in points][:6],
+                }
+            )
+        return cleaned or None
+    except Exception as exc:  # noqa: BLE001
+        logger.info("LLM chapter question generation failed: %s", exc)
+        return None
+
+
+async def create_assessment(
     db: Session,
     *,
     student_id: int,
-    topic_id: int,
+    topic_id: int | None = None,
+    chapter_id: int | None = None,
+    subject_id: int | None = None,
     title: str | None = None,
     config: AssessmentConfig | None = None,
 ) -> Assessment:
-    config = config or AssessmentConfig()
-    topic = db.get(Topic, topic_id)
-    if not topic:
-        raise ValueError("Topic not found")
+    from app.models import Chapter, Subject
+    from app.services.rag import chapter_passages_for_practice
 
-    bank = _question_bank_for_topic(topic)
+    config = config or AssessmentConfig()
+    topic = db.get(Topic, topic_id) if topic_id else None
+    chapter = None
+    if chapter_id:
+        chapter = db.get(Chapter, chapter_id)
+    elif topic:
+        chapter = topic.chapter
+        chapter_id = topic.chapter_id
+
+    if not topic and not chapter:
+        raise ValueError("Provide topic_id or chapter_id for practice")
+
+    resolved_subject_id = subject_id
+    if topic and topic.chapter:
+        resolved_subject_id = resolved_subject_id or topic.chapter.subject_id
+        chapter_id = chapter_id or topic.chapter_id
+    if chapter:
+        resolved_subject_id = resolved_subject_id or chapter.subject_id
+
+    subject = db.get(Subject, resolved_subject_id) if resolved_subject_id else None
+    chapter_title = (chapter.title_en if chapter else None) or (topic.title_en if topic else "Chapter practice")
+    subject_name = subject.name_en if subject else None
+
+    query = f"{subject_name or ''} {chapter_title} key concepts definitions examples formulas"
+    passages = chapter_passages_for_practice(
+        subject_id=resolved_subject_id,
+        chapter_id=chapter_id,
+        topic_id=topic.id if topic else None,
+        query=query,
+        top_k=12,
+    )
+    if topic and topic.definitions:
+        passages = [
+            {
+                "book_title": "Approved topic material",
+                "page_number": None,
+                "content": " ".join(filter(None, [topic.definitions, topic.formulas, topic.examples])),
+                "score": 1.0,
+                "verification_status": "verified",
+                "is_sample": "SAMPLE" in (topic.title_en or ""),
+                "subject_id": resolved_subject_id,
+                "chapter_id": chapter_id,
+                "topic_id": topic.id,
+            }
+        ] + passages
+
+    llm_questions = await _llm_chapter_questions(
+        chapter_title=chapter_title,
+        subject_name=subject_name,
+        passages=passages,
+        config=config,
+    )
+
     assessment = Assessment(
         student_id=student_id,
-        topic_id=topic_id,
-        subject_id=topic.chapter.subject_id if topic.chapter else None,
-        chapter_id=topic.chapter_id,
-        title=title or f"Practice: {topic.title_en}",
+        topic_id=topic.id if topic else None,
+        subject_id=resolved_subject_id,
+        chapter_id=chapter_id,
+        title=title or f"Practice: {chapter_title}",
         config_json=config.model_dump_json(),
         total_questions=config.easy + config.medium + config.hard,
         max_score=0.0,
@@ -361,26 +539,72 @@ def create_assessment(
 
     order = 0
     max_score = 0.0
-    for difficulty, count, marks_default in [
-        ("easy", config.easy, config.marks_easy),
-        ("medium", config.medium, config.marks_medium),
-        ("hard", config.hard, config.marks_hard),
-    ]:
-        options = bank[difficulty]
-        for i in range(count):
-            prompt, marks, points = options[i % len(options)]
-            marks = marks_default or marks
-            q = Question(
-                assessment_id=assessment.id,
-                prompt=prompt,
-                difficulty=difficulty,
-                max_marks=marks,
-                expected_points_json=json.dumps(points, ensure_ascii=False),
-                sort_order=order,
-            )
-            db.add(q)
-            order += 1
-            max_score += marks
+
+    if llm_questions:
+        # Prefer LLM items; pad from fallback bank if counts short
+        by_diff: dict[str, list[dict]] = {"easy": [], "medium": [], "hard": []}
+        for q in llm_questions:
+            by_diff.setdefault(q["difficulty"], []).append(q)
+        bank = (
+            _question_bank_for_topic(topic)
+            if topic
+            else _fallback_bank_from_passages(chapter_title, passages)
+        )
+        for difficulty, count, marks_default in [
+            ("easy", config.easy, config.marks_easy),
+            ("medium", config.medium, config.marks_medium),
+            ("hard", config.hard, config.marks_hard),
+        ]:
+            picked = by_diff.get(difficulty) or []
+            for i in range(count):
+                if i < len(picked):
+                    item = picked[i]
+                    prompt = item["prompt"]
+                    marks = marks_default or item["max_marks"]
+                    points = item.get("expected_points") or []
+                else:
+                    options = bank[difficulty]
+                    prompt, marks, points = options[i % len(options)]
+                    marks = marks_default or marks
+                db.add(
+                    Question(
+                        assessment_id=assessment.id,
+                        prompt=prompt,
+                        difficulty=difficulty,
+                        max_marks=marks,
+                        expected_points_json=json.dumps(points, ensure_ascii=False),
+                        sort_order=order,
+                    )
+                )
+                order += 1
+                max_score += marks
+    else:
+        bank = (
+            _question_bank_for_topic(topic)
+            if topic
+            else _fallback_bank_from_passages(chapter_title, passages)
+        )
+        for difficulty, count, marks_default in [
+            ("easy", config.easy, config.marks_easy),
+            ("medium", config.medium, config.marks_medium),
+            ("hard", config.hard, config.marks_hard),
+        ]:
+            options = bank[difficulty]
+            for i in range(count):
+                prompt, marks, points = options[i % len(options)]
+                marks = marks_default or marks
+                db.add(
+                    Question(
+                        assessment_id=assessment.id,
+                        prompt=prompt,
+                        difficulty=difficulty,
+                        max_marks=marks,
+                        expected_points_json=json.dumps(points, ensure_ascii=False),
+                        sort_order=order,
+                    )
+                )
+                order += 1
+                max_score += marks
 
     assessment.max_score = max_score
     db.commit()

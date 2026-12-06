@@ -218,7 +218,9 @@ class AssessmentConfig(BaseModel):
 
 class AssessmentCreate(BaseModel):
     student_id: int
-    topic_id: int
+    topic_id: int | None = None
+    chapter_id: int | None = None
+    subject_id: int | None = None
     title: str | None = None
     config: AssessmentConfig = Field(default_factory=AssessmentConfig)
 

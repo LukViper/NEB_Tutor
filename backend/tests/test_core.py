@@ -85,7 +85,7 @@ def test_answer_evaluation(db_session):
 
     student = db_session.query(Student).first()
     topic = db_session.query(Topic).filter(Topic.slug == "photosynthesis-sample").one()
-    assessment = create_assessment(db_session, student_id=student.id, topic_id=topic.id)
+    assessment = asyncio.run(create_assessment(db_session, student_id=student.id, topic_id=topic.id))
     assert assessment.total_questions == 6
     difficulties = [q.difficulty for q in assessment.questions]
     assert difficulties.count("easy") == 1

@@ -35,16 +35,25 @@ class _TutorScreenState extends State<TutorScreen> {
   String? _phase;
   String? _sessionTitle;
   bool _sending = false;
+  int? _subjectId;
+  int? _chapterId;
+  int? _topicId;
 
   @override
   void initState() {
     super.initState();
+    _subjectId = widget.subjectId;
+    _chapterId = widget.chapterId;
+    _topicId = widget.topicId;
     final dash = context.read<AppState>().dashboard;
     final cont = dash?['continue_learning'] as Map<String, dynamic>?;
-    if (cont != null && widget.topicId == null) {
+    if (cont != null && widget.topicId == null && widget.subjectId == null) {
       _sessionId = cont['id'] as int?;
       _phase = cont['teaching_phase']?.toString();
       _sessionTitle = cont['title']?.toString();
+      _subjectId ??= cont['subject_id'] as int?;
+      _chapterId ??= cont['chapter_id'] as int?;
+      _topicId ??= cont['topic_id'] as int?;
       if (_sessionId != null) {
         _loadHistory(_sessionId!);
       }
@@ -55,11 +64,68 @@ class _TutorScreenState extends State<TutorScreen> {
         _ChatBubble(
           role: 'tutor',
           text:
-              'We will study: ${widget.topicTitle}.\nAsk what confuses you, or say "explain this topic". '
-              'I teach only from approved Grade 10 materials.',
+              'We will stay inside: ${widget.topicTitle}.\n'
+              'Ask anything from this textbook scope — I answer from the approved chapters only.',
+        ),
+      );
+    } else if (_subjectId == null) {
+      _messages.add(
+        _ChatBubble(
+          role: 'tutor',
+          text:
+              'Pick a subject (or open one from Subjects) so I can stay inside that textbook. '
+              'Then ask chapter questions conversationally.',
         ),
       );
     }
+  }
+
+  Future<void> _pickSubject() async {
+    final state = context.read<AppState>();
+    final subjects = state.subjects.cast<Map<String, dynamic>>();
+    final official = subjects.where((s) => !(s['code']?.toString().contains('SAMPLE') ?? false)).toList();
+    final list = official.isNotEmpty ? official : subjects.toList();
+    if (list.isEmpty) return;
+    final chosen = await showModalBottomSheet<Map<String, dynamic>>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) {
+        return SafeArea(
+          child: ListView(
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(20, 8, 20, 12),
+                child: Text('Tutor subject', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+              ),
+              for (final s in list)
+                ListTile(
+                  title: Text(s['name_en']?.toString() ?? ''),
+                  subtitle: Text('${(s['chapters'] as List?)?.length ?? 0} chapters'),
+                  onTap: () => Navigator.pop(context, s),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+    if (chosen == null) return;
+    setState(() {
+      _subjectId = chosen['id'] as int?;
+      _chapterId = null;
+      _topicId = null;
+      _sessionId = null;
+      _sessionTitle = chosen['name_en']?.toString();
+      _messages
+        ..clear()
+        ..add(
+          _ChatBubble(
+            role: 'tutor',
+            text:
+                'Locked to ${chosen['name_en']}. Ask about any chapter in this subject — '
+                'I’ll answer from the textbook and keep us inside this subject only.',
+          ),
+        );
+    });
   }
 
   Future<void> _loadHistory(int sessionId) async {
@@ -184,17 +250,27 @@ class _TutorScreenState extends State<TutorScreen> {
     });
     _scrollToEnd();
     try {
+      if (_subjectId == null) {
+        setState(() {
+          _messages.add(
+            _ChatBubble(
+              role: 'tutor',
+              text: 'Choose a subject first so I can stay inside that textbook.',
+              refusal: true,
+            ),
+          );
+          _sending = false;
+        });
+        await _pickSubject();
+        return;
+      }
       final state = context.read<AppState>();
-      final dash = state.dashboard;
-      final cont = dash?['continue_learning'] as Map<String, dynamic>?;
-      final int? resumeSessionId =
-          widget.topicId == null ? (cont?['id'] as int?) : null;
       final result = await state.sendTutorMessage(
         message: text,
-        sessionId: _sessionId ?? resumeSessionId,
-        subjectId: widget.subjectId ?? (cont?['subject_id'] as int?),
-        chapterId: widget.chapterId ?? (cont?['chapter_id'] as int?),
-        topicId: widget.topicId ?? (cont?['topic_id'] as int?),
+        sessionId: _sessionId,
+        subjectId: _subjectId,
+        chapterId: _chapterId,
+        topicId: _topicId,
       );
       final sources = ((result['sources'] as List<dynamic>?) ?? [])
           .map((e) => Map<String, dynamic>.from(e as Map))
@@ -251,15 +327,15 @@ class _TutorScreenState extends State<TutorScreen> {
     setState(() {
       _sessionId = null;
       _phase = null;
-      _sessionTitle = widget.topicTitle ?? 'New chat';
+      _sessionTitle = _sessionTitle ?? widget.topicTitle ?? 'New chat';
       _messages
         ..clear()
         ..add(
           _ChatBubble(
             role: 'tutor',
-            text: widget.topicTitle != null
-                ? 'We will study: ${widget.topicTitle}. Ask anything about this topic.'
-                : 'New tutoring chat. Ask about any Grade 10 topic from your textbooks.',
+            text: _subjectId != null
+                ? 'New chat in ${_sessionTitle ?? 'this subject'}. Ask from the textbook chapters — I’ll stay inside this subject.'
+                : 'Pick a subject first, then ask chapter questions from that textbook only.',
           ),
         );
     });
@@ -396,6 +472,11 @@ class _TutorScreenState extends State<TutorScreen> {
                   tooltip: 'Chat history',
                   onPressed: _openHistory,
                   icon: const Icon(Icons.history),
+                ),
+                IconButton(
+                  tooltip: 'Choose subject',
+                  onPressed: _pickSubject,
+                  icon: const Icon(Icons.menu_book_outlined),
                 ),
                 Expanded(
                   child: Text(
