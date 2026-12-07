@@ -38,8 +38,8 @@ HARNESS (non-negotiable):
 3. If CONTEXT cannot support the answer, say you need a textbook-backed question from this subject.
 4. Be conversational and clear: you MAY give direct answers grounded in CONTEXT (definition, steps, formula, example).
 5. After answering, often ask ONE short check question to keep learning active — not every turn must be Socratic-only.
-6. Keep Grade-10 language. Use English or Nepali to match the student.
-7. Cite sources like (Book, p.X) when CONTEXT has page numbers.
+6. Reply in the LANGUAGE field. Default is English. Do NOT reply in Nepali unless LANGUAGE is explicitly "ne".
+7. Keep Grade-10 wording. Cite sources like (Book, p.X) when CONTEXT has page numbers.
 8. If the student drifts to another subject, politely steer them back to the assigned subject.
 9. Never dump long textbook paragraphs; explain in your own words from CONTEXT.
 """
@@ -298,6 +298,10 @@ async def handle_tutor_message(
     topic_id: int | None = None,
     language: str = "en",
 ) -> TutorMessageResponse:
+    # Default teaching language is English; only switch when explicitly Nepali
+    lang = (language or "en").strip().lower()
+    language = "ne" if lang.startswith("ne") else "en"
+
     subject_id, chapter_id, topic_id = _resolve_scope_ids(
         db, subject_id=subject_id, chapter_id=chapter_id, topic_id=topic_id
     )
@@ -517,10 +521,20 @@ async def handle_tutor_message(
         if topic_name:
             scope_line += f"\nASSIGNED_TOPIC: {topic_name}"
 
-        prompt = f"""LANGUAGE: {language}
+        lang_rule = (
+            "Reply entirely in Nepali (नेपाली). Keep math symbols/formulas as usual."
+            if language == "ne"
+            else (
+                "Reply entirely in clear English. CONTEXT may be Nepali — translate ideas into English. "
+                "Do not write the full answer in Nepali. Nepali terms in parentheses are OK once."
+            )
+        )
+        prompt = f"""LANGUAGE: {"ne" if language == "ne" else "en"}
 {scope_line}
 TEACHING_PHASE: {phase}
 {phase_instruction}
+
+OUTPUT_LANGUAGE_RULE: {lang_rule}
 
 REFUSAL_IF_NEEDED: {REFUSAL_MESSAGE}
 
@@ -533,7 +547,7 @@ RECENT_DIALOGUE:
 STUDENT: {message}
 
 Reply conversationally as the tutor for this subject/chapter only.
-The CONTEXT may be in Nepali while the student asks in English (or the reverse): translate and explain clearly in LANGUAGE.
+Follow OUTPUT_LANGUAGE_RULE strictly.
 Always answer from CONTEXT — give the definition/explanation first, then one short check question.
 Cite (Book, p.X) when possible.
 """
