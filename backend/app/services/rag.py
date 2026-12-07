@@ -197,15 +197,19 @@ def filter_passages_to_pages(
     page_start: int | None,
     page_end: int | None,
 ) -> list[dict[str, Any]]:
+    """Keep only chunks inside the chapter page window.
+
+    When bounds are set, never fall back to out-of-range / unpaged chunks —
+    that was mixing other units into practice prompts.
+    """
     if page_start is None:
         return passages
     end = page_end or 10**9
-    in_range = [
+    return [
         p
         for p in passages
         if isinstance(p.get("page_number"), int) and page_start <= int(p["page_number"]) <= end
     ]
-    return in_range or passages
 
 
 def clean_passage_text(content: str | None) -> str:

@@ -352,11 +352,19 @@ def _fallback_bank_from_passages(
     chapter_title: str,
     passages: list[dict],
 ) -> dict[str, list[tuple[str, float, list[str]]]]:
+    # Skip exercise-menu / MCQ banner lines that aren't teachable body text
+    _skip = re.compile(
+        r"तलका प्रश्न|सही विकल्प|कारण दिनुहोस्|छनोट गर्नुहोस्|अल्पवृष्टि|एन्टि इन्फ्लामेटरी|जलवायु परिवर्तन",
+        re.I,
+    )
     snippets = []
-    for p in filter_readable_passages(passages)[:12]:
+    for p in filter_readable_passages(passages)[:16]:
         content = clean_passage_text(p.get("content"))
-        if is_readable_passage(content):
-            snippets.append(content)
+        if not is_readable_passage(content):
+            continue
+        if _skip.search(content):
+            continue
+        snippets.append(content)
     clean_title = re.sub(r"\s*[—\-]\s*Overview\s*$", "", chapter_title, flags=re.I).strip()
     if not snippets:
         # Chapter-level prompts without embedding OCR junk
