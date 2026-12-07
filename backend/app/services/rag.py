@@ -208,6 +208,33 @@ def filter_passages_to_pages(
     return in_range or passages
 
 
+def is_readable_passage(content: str | None) -> bool:
+    """Reject Preeti leftovers / exercise-header junk that break practice prompts."""
+    text = re.sub(r"\s+", " ", (content or "").strip())
+    if len(text) < 40:
+        return False
+    # Drop running headers / exercise banners alone
+    text = re.sub(r"विज्ञान तथा प्रविधि\s*:\s*कक्षा\s*१०\s*", "", text)
+    text = re.sub(r"Science and Technology[^\n]{0,40}", "", text, flags=re.I)
+    text = re.sub(r"\s+", " ", text).strip()
+    if len(text) < 40:
+        return False
+    letters = re.findall(r"[A-Za-z\u0900-\u097F]", text)
+    if len(letters) < 24:
+        return False
+    # Garbled Preeti→Unicode often leaves consonant clusters like ज्ञटघ / क्््
+    if re.search(r"ज्ञट|टघ|क््|ज्ञ्|्््|[A-Za-z]{0,2}[ीुूेैोौंँः]{3,}", text):
+        return False
+    # Prefer content with normal word separators / punctuation
+    words = re.findall(r"[A-Za-z\u0900-\u097F]{3,}", text)
+    return len(words) >= 6
+
+
+def filter_readable_passages(passages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    good = [p for p in passages if is_readable_passage(p.get("content"))]
+    return good or passages
+
+
 def retrieve_passages(
     query: str,
     *,
@@ -315,6 +342,8 @@ def chapter_passages_for_practice(
         chapter_title_en=chapter_title_en,
         chapter_title_ne=chapter_title_ne,
         subject_name=subject_name,
+        page_start=page_start,
+        page_end=page_end,
     )
     passages = filter_passages_to_pages(passages, page_start=page_start, page_end=page_end)
     if db is not None:
@@ -334,7 +363,7 @@ def chapter_passages_for_practice(
                 passages.append(p)
                 seen.add(key)
         passages = filter_passages_to_pages(passages, page_start=page_start, page_end=page_end)
-    return passages[:top_k]
+    return filter_readable_passages(passages)[:top_k]
 
 
 def to_source_refs(passages: list[dict[str, Any]]) -> list[SourceReference]:

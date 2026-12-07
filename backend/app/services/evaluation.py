@@ -21,7 +21,14 @@ from app.models import (
 )
 from app.schemas.common import AssessmentConfig, EvaluationOut, SourceReference
 from app.services.inference import get_inference
-from app.services.rag import build_context_block, is_grounding_sufficient, retrieve_passages, to_source_refs
+from app.services.rag import (
+    build_context_block,
+    filter_readable_passages,
+    is_grounding_sufficient,
+    is_readable_passage,
+    retrieve_passages,
+    to_source_refs,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -335,9 +342,10 @@ def _question_bank_for_topic(topic: Topic) -> dict[str, list[tuple[str, float, l
 
 def _snippet_prompt(content: str, max_len: int = 140) -> str:
     text = re.sub(r"\s+", " ", (content or "").strip())
-    # Drop repeated textbook running headers
+    # Drop repeated textbook running headers / exercise banners
     text = re.sub(r"विज्ञान तथा प्रविधि\s*:\s*कक्षा\s*१०\s*", "", text)
     text = re.sub(r"Science and Technology[^\n]{0,40}", "", text, flags=re.I)
+    text = re.sub(r"अभ्यास\s*[०-९0-9]*\s*", "", text)
     text = re.sub(r"\s+", " ", text).strip(" .")
     if len(text) <= max_len:
         return text
@@ -349,9 +357,9 @@ def _fallback_bank_from_passages(
     passages: list[dict],
 ) -> dict[str, list[tuple[str, float, list[str]]]]:
     snippets = []
-    for p in passages[:10]:
+    for p in filter_readable_passages(passages)[:12]:
         content = (p.get("content") or "").strip()
-        if len(content) > 40:
+        if is_readable_passage(content):
             snippets.append(content)
     if not snippets:
         snippets = [f"Key ideas from {chapter_title}"]
@@ -460,12 +468,22 @@ Rules:
         match = re.search(r"\{.*\}", text, re.DOTALL)
         if not match:
             return None
-        data = json.loads(match.group(0))
+        raw = match.group(0)
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError:
+            # Models often emit invalid escapes in Nepali/English mixed strings
+            repaired = re.sub(r'\\(?!["\\/bfnrtu])', r"\\\\", raw)
+            data = json.loads(repaired)
         questions = data.get("questions") or []
         cleaned: list[dict] = []
         for q in questions:
             prompt_text = (q.get("prompt") or "").strip()
             if len(prompt_text) < 12:
+                continue
+            if "overview" in prompt_text.lower():
+                continue
+            if not is_readable_passage(prompt_text) and re.search(r"ज्ञट|टघ|्््", prompt_text):
                 continue
             diff = (q.get("difficulty") or "medium").lower()
             if diff not in {"easy", "medium", "hard"}:
