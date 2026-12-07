@@ -105,7 +105,7 @@ def import_document(
     if auto_organize and subject_id:
         detected = detect_chapters(pages, file_path=file_path if file_path.suffix.lower() == ".pdf" else None)
         if detected and file_path.suffix.lower() == ".pdf":
-            pdf_page_offset = detect_pdf_page_offset(pages, detected)
+            pdf_page_offset = detect_pdf_page_offset(pages, detected, file_path=file_path)
         subject = db.get(Subject, subject_id)
         subject_code = subject.code if subject else ""
         for item in detected:

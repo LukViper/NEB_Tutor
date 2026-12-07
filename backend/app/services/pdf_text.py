@@ -435,9 +435,22 @@ def _looks_like_toc_page(text: str) -> bool:
     return ranges >= 4
 
 
+# Bundled CDC PDFs: cover/preface/TOC before printed page 1 (verified against files)
+_KNOWN_PDF_OFFSETS = {
+    "NEB_G10_Mathematics_2081.pdf": 6,
+    "NEB_G10_Science_Technology_2082.pdf": 4,
+    "NEB_G10_Nepali_2082.pdf": 4,
+    "NEB_G10_Social_Studies_2082.pdf": 8,
+    "NEB_G10_Office_Operations_Accounting_2082.pdf": 4,
+    "NEB_G10_Optional_Mathematics_English.pdf": 4,
+    "NEB_G10_English_2082.pdf": 8,
+}
+
+
 def detect_pdf_page_offset(
     pages: list[tuple[int, str]],
     toc_entries: list[dict[str, Any]],
+    file_path: Path | None = None,
 ) -> int:
     """Map TOC printed page numbers → PDF page indices.
 
@@ -488,21 +501,21 @@ def detect_pdf_page_offset(
                 break
         if not matched:
             continue
-        # Confirm header shows the printed page numeral (avoids matching preface/TOC blurbs)
+        # Confirm this looks like chapter body (printed page numeral and/or title in header)
         head_lines = [ln.strip() for ln in hay.splitlines()[:12] if ln.strip()]
+        header = " ".join(head_lines[:8])
         printed_token = str(printed_start)
         printed_dev = printed_token.translate(str.maketrans("0123456789", "०१२३४५६७८९"))
-        has_printed_num = any(
-            ln == printed_token
-            or ln == printed_dev
-            or ln.startswith(printed_token + " ")
-            or ln.endswith(" " + printed_token)
-            for ln in head_lines
+        has_printed_num = bool(
+            printed_token in head_lines
+            or printed_dev in head_lines
+            or re.search(rf"(?<!\d){re.escape(printed_token)}(?!\d)", header)
+            or re.search(rf"(?<!\d){re.escape(printed_dev)}(?!\d)", header)
         )
-        if not has_printed_num and printed_start <= 5:
-            # For early pages, also accept a lone digit line matching printed_start
-            has_printed_num = printed_token in head_lines or printed_dev in head_lines
-        if not has_printed_num:
+        title_in_header = matched.lower() in header.lower() or matched in header
+        # Strong English unit titles (Sets, Function, …) are enough once TOC pages are skipped
+        strong_english = matched.isascii() and len(matched) >= 4 and title_in_header
+        if not (has_printed_num or strong_english or title_in_header):
             continue
         offset = pdf_page - printed_start
         if 0 <= offset <= 40:
@@ -514,6 +527,12 @@ def detect_pdf_page_offset(
                 title[:60],
             )
             return offset
+
+    if file_path is not None:
+        known = _KNOWN_PDF_OFFSETS.get(file_path.name)
+        if known:
+            logger.info("Using known PDF page offset %s for %s", known, file_path.name)
+            return known
     return 0
 
 
