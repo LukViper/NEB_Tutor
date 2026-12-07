@@ -43,6 +43,13 @@ _TERM_GLOSS = {
     "classification": "वर्गीकरण",
     "honey": "मौरी मह",
     "bee": "मौरी",
+    "set": "समुच्चय समुचय",
+    "sets": "समुच्चय समुचय",
+    "union": "संयोग ∪",
+    "intersection": "प्रतिच्छेद ∩",
+    "venn": "भेन चित्र",
+    "cardinality": "उपादान संख्या",
+    "compound interest": "चक्रीय ब्याज",
 }
 
 

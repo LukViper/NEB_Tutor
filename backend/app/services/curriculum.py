@@ -23,6 +23,7 @@ from app.services.embeddings import get_vector_store
 from app.services.chapter_i18n import localize_title, looks_devanagari
 from app.services.pdf_text import (
     detect_chapters,
+    detect_pdf_page_offset,
     extract_pdf_pages,
     page_ref_label,
 )
@@ -100,8 +101,11 @@ def import_document(
 
     chapter_map: dict[int, Chapter] = {}
     overview_chapter: Chapter | None = None
+    pdf_page_offset = 0
     if auto_organize and subject_id:
         detected = detect_chapters(pages, file_path=file_path if file_path.suffix.lower() == ".pdf" else None)
+        if detected and file_path.suffix.lower() == ".pdf":
+            pdf_page_offset = detect_pdf_page_offset(pages, detected)
         subject = db.get(Subject, subject_id)
         subject_code = subject.code if subject else ""
         for item in detected:
@@ -231,24 +235,37 @@ def import_document(
     metas: list[dict[str, Any]] = []
     chunk_rows: list[DocumentChunk] = []
 
-    for page_num, text in pages:
+    for pdf_page_num, text in pages:
         if not text.strip():
             continue
+        # Store printed textbook page numbers (students cite these, TOC uses these)
+        printed_page: int | None
+        if pdf_page_offset and pdf_page_num > pdf_page_offset:
+            printed_page = pdf_page_num - pdf_page_offset
+        elif pdf_page_offset and pdf_page_num <= pdf_page_offset:
+            printed_page = None  # cover / preface / TOC
+        else:
+            printed_page = pdf_page_num
+
         chapter_id = None
         topic_id = None
-        for num, ch in chapter_map.items():
-            start = ch.page_start or 0
-            end = ch.page_end or 10**9
-            if start <= page_num <= end:
-                chapter_id = ch.id
-                topic = (
-                    db.query(Topic).filter(Topic.chapter_id == ch.id).order_by(Topic.sort_order).first()
-                )
-                if topic:
-                    topic_id = topic.id
-                    if topic.content_status == DocumentVerification.MISSING.value:
-                        topic.content_status = DocumentVerification.PENDING.value
-                break
+        if printed_page is not None:
+            for num, ch in chapter_map.items():
+                start = ch.page_start or 0
+                end = ch.page_end or 10**9
+                if start <= printed_page <= end:
+                    chapter_id = ch.id
+                    topic = (
+                        db.query(Topic)
+                        .filter(Topic.chapter_id == ch.id)
+                        .order_by(Topic.sort_order)
+                        .first()
+                    )
+                    if topic:
+                        topic_id = topic.id
+                        if topic.content_status == DocumentVerification.MISSING.value:
+                            topic.content_status = DocumentVerification.PENDING.value
+                    break
 
         for idx, chunk in enumerate(chunk_text(text)):
             row = DocumentChunk(
@@ -258,7 +275,7 @@ def import_document(
                 topic_id=topic_id,
                 book_title=doc.book_title,
                 edition=doc.edition,
-                page_number=page_num,
+                page_number=printed_page,
                 chunk_index=idx,
                 content=chunk,
             )
@@ -275,7 +292,7 @@ def import_document(
                     "topic_id": topic_id,
                     "book_title": doc.book_title,
                     "edition": doc.edition,
-                    "page_number": page_num,
+                    "page_number": printed_page,
                     "content": chunk,
                     "is_sample": is_sample,
                     "verification_status": doc.verification_status,
@@ -654,6 +671,35 @@ def _subject_needs_reextract(db: Session, subject_id: int) -> bool:
     if subject and subject.code in {"SCI", "ACCOUNT", "SOC"}:
         nepali_titles = sum(1 for c in chapters if looks_devanagari(c.title_en))
         if nepali_titles >= max(1, len(chapters) // 2):
+            return True
+    # Printed-vs-PDF offset bug: Ch1 p.1 wrongly bound to cover/preface
+    ch1 = next((c for c in chapters if (c.number or 0) == 1), None)
+    if ch1 and (ch1.page_start or 0) <= 1:
+        sample = (
+            db.query(DocumentChunk)
+            .filter(
+                DocumentChunk.chapter_id == ch1.id,
+                DocumentChunk.page_number.isnot(None),
+                DocumentChunk.page_number <= 3,
+            )
+            .order_by(DocumentChunk.page_number.asc())
+            .first()
+        )
+        content = (sample.content if sample else "") or ""
+        preface_markers = (
+            "उद्देश्य",
+            "हाम्रो भनाइ",
+            "प्रकाशक",
+            "Curriculum Development",
+            "table of contents",
+            "विषयसूची",
+            "सर्वाधिकार",
+        )
+        title_hint = (ch1.title_en or "").split("(")[0].strip()
+        title_ok = bool(title_hint) and (
+            title_hint.lower() in content.lower() or title_hint in content
+        )
+        if sample and not title_ok and any(m.lower() in content.lower() or m in content for m in preface_markers):
             return True
     topics = (
         db.query(Topic)

@@ -397,8 +397,23 @@ async def handle_tutor_message(
             page_start = chapter_obj.page_start
             page_end = chapter_obj.page_end
 
+    # "p.3" / "page 3" → stay on that printed textbook page inside the chapter
+    page_ask = None
+    m_page = re.search(r"(?i)\b(?:p\.?|page|पृष्ठ)\s*([0-9]{1,3}|[०-९]{1,3})\b", message.strip())
+    if m_page:
+        raw = m_page.group(1).translate(str.maketrans("०१२३४५६७८९", "0123456789"))
+        if raw.isdigit():
+            page_ask = int(raw)
+    retrieve_start = page_start
+    retrieve_end = page_end
+    if page_ask is not None and page_start is not None:
+        if page_start <= page_ask <= (page_end or page_ask):
+            retrieve_start = page_ask
+            retrieve_end = page_ask
+        # else keep full chapter window; model can say the page is outside this chapter
+
     passages = retrieve_passages(
-        message,
+        message if page_ask is None else f"{chapter_name or ''} {chapter_ne or ''} page {page_ask} {message}",
         subject_id=subject_id,
         chapter_id=chapter_id,
         topic_id=topic_id,
@@ -408,8 +423,8 @@ async def handle_tutor_message(
         chapter_title_en=chapter_name,
         chapter_title_ne=chapter_ne,
         subject_name=subject_name,
-        page_start=page_start,
-        page_end=page_end,
+        page_start=retrieve_start,
+        page_end=retrieve_end,
     )
     if topic_id:
         from app.services.rag import _tokenize

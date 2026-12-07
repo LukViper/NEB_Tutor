@@ -420,8 +420,110 @@ def detect_chapters_from_headings(pages: list[tuple[int, str]]) -> list[dict[str
     return _dedupe_chapters(found) if found else []
 
 
+def _looks_like_toc_page(text: str) -> bool:
+    """True for contents listings (many page ranges), not chapter body pages."""
+    if not text:
+        return False
+    lower = text.lower()
+    if "विषयसूची" in text or "table of contents" in lower or "ljifo;\"rL" in text or "ljifo;\"rL" in lower:
+        return True
+    # Preeti TOC marker / many range rows
+    if text.count("k[i7") >= 1 and text.count("–") + text.count("—") >= 3:
+        return True
+    ranges = len(re.findall(r"\d{1,3}\s*[–\-—]\s*\d{1,3}", text))
+    ranges += len(re.findall(r"[!@#$%^&*()]{1,3}\s*[–\-—]\s*[!@#$%^&*()]{1,3}", text))
+    return ranges >= 4
+
+
+def detect_pdf_page_offset(
+    pages: list[tuple[int, str]],
+    toc_entries: list[dict[str, Any]],
+) -> int:
+    """Map TOC printed page numbers → PDF page indices.
+
+    CDC books often have cover/preface/TOC before printed page 1, so PDF page N
+    is not the same as the page number printed in the textbook / listed in TOC.
+    """
+    if not toc_entries or not pages:
+        return 0
+    first = toc_entries[0]
+    printed_start = int(first.get("page_start") or 1)
+    title = (first.get("title") or "").strip()
+    needles: list[str] = []
+    eng = re.search(r"\(([^)]{3,80})\)", title)
+    if eng:
+        needles.append(eng.group(1).strip())
+    base = re.sub(r"\s*\([^)]*\)\s*", " ", title).strip()
+    if len(base) >= 3:
+        needles.append(base)
+    # Common first-unit English markers when TOC title is still Preeti-heavy
+    for token in re.findall(r"[A-Za-z][A-Za-z \-]{2,40}", title):
+        if token.lower() not in {"the", "and", "for", "with"}:
+            needles.append(token)
+    # De-dupe while preserving order
+    seen_n: set[str] = set()
+    uniq_needles: list[str] = []
+    for n in needles:
+        key = n.lower()
+        if key in seen_n or len(n) < 3:
+            continue
+        seen_n.add(key)
+        uniq_needles.append(n)
+
+    # Skip cover + TOC pages; search for first chapter body heading
+    for pdf_page, text in pages:
+        if pdf_page < 3:
+            continue
+        hay = text or ""
+        if _looks_like_toc_page(hay):
+            continue
+        hay_l = hay.lower()
+        # Prefer a heading-like hit near the start of the page
+        head = hay[:240]
+        head_l = head.lower()
+        matched = None
+        for n in uniq_needles:
+            if n in head or n.lower() in head_l or n in hay or n.lower() in hay_l:
+                matched = n
+                break
+        if not matched:
+            continue
+        # Confirm header shows the printed page numeral (avoids matching preface/TOC blurbs)
+        head_lines = [ln.strip() for ln in hay.splitlines()[:12] if ln.strip()]
+        printed_token = str(printed_start)
+        printed_dev = printed_token.translate(str.maketrans("0123456789", "०१२३४५६७८९"))
+        has_printed_num = any(
+            ln == printed_token
+            or ln == printed_dev
+            or ln.startswith(printed_token + " ")
+            or ln.endswith(" " + printed_token)
+            for ln in head_lines
+        )
+        if not has_printed_num and printed_start <= 5:
+            # For early pages, also accept a lone digit line matching printed_start
+            has_printed_num = printed_token in head_lines or printed_dev in head_lines
+        if not has_printed_num:
+            continue
+        offset = pdf_page - printed_start
+        if 0 <= offset <= 40:
+            logger.info(
+                "Detected PDF page offset %s (PDF p.%s ≈ printed p.%s for '%s')",
+                offset,
+                pdf_page,
+                printed_start,
+                title[:60],
+            )
+            return offset
+    return 0
+
+
 def detect_chapters(pages: list[tuple[int, str]], file_path: Path | None = None) -> list[dict[str, Any]]:
-    """Detect chapters via TOC first, then heading heuristics."""
+    """Detect chapters via TOC first, then heading heuristics.
+
+    Chapter ``page_start`` / ``page_end`` are **printed** textbook page numbers
+    (what students see). Use :func:`detect_pdf_page_offset` when aligning PDF
+    extraction indices to those printed pages.
+    """
     toc_entries: list[dict[str, Any]] = []
     if file_path is not None and file_path.exists():
         raw_pages = _raw_pages(file_path)
@@ -480,8 +582,11 @@ def detect_chapters(pages: list[tuple[int, str]], file_path: Path | None = None)
                     # Keep author numbering but ensure sorted order uses number as secondary
                     for i, e in enumerate(toc_entries, start=1):
                         e["number"] = i
-                last_page = pages[-1][0] if pages else toc_entries[-1]["page_start"]
-                toc_entries = _finalize_page_ends(toc_entries, last_page=last_page)
+                # Keep printed page ends from TOC ranges (not PDF page count)
+                toc_entries = _finalize_page_ends(toc_entries, last_page=None)
+                # If last chapter has no end, use last printed start + remaining estimate
+                if toc_entries and not toc_entries[-1].get("page_end"):
+                    toc_entries[-1]["page_end"] = toc_entries[-1]["page_start"]
                 logger.info("TOC chapters for %s: %s", file_path.name, len(toc_entries))
                 return toc_entries
 
