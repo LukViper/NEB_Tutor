@@ -208,31 +208,49 @@ def filter_passages_to_pages(
     return in_range or passages
 
 
+def clean_passage_text(content: str | None) -> str:
+    """Strip CDC running headers and common Preeti conversion leftovers."""
+    text = re.sub(r"\s+", " ", (content or "").strip())
+    text = re.sub(r"विज्ञान तथा प्रविधि\s*:\s*कक्षा\s*१०\s*", "", text)
+    text = re.sub(r"Science and Technology[^\n]{0,60}", "", text, flags=re.I)
+    # Preeti page/section markers that survive conversion (ज्ञठछ, ज्ञडट, …)
+    text = re.sub(r"(?:^|\s)ज्ञ[\u0900-\u097F0-9०-९]{1,4}\s*", " ", text)
+    # Formula OCR junk like (ज.गत ं ज्ञ द्द बतद्द, खद्द . गद्द ं द्द बज)
+    text = re.sub(r"\([^)]*(?:द्द|््)[^)]*\)", " ", text)
+    text = re.sub(r"(?:\s*द्द\s*){2,}", " ", text)
+    text = re.sub(r"अभ्यास\s*[०-९0-9]*\s*", "", text)
+    return re.sub(r"\s+", " ", text).strip(" .|")
+
+
 def is_readable_passage(content: str | None) -> bool:
     """Reject Preeti leftovers / exercise-header junk that break practice prompts."""
-    text = re.sub(r"\s+", " ", (content or "").strip())
-    if len(text) < 40:
-        return False
-    # Drop running headers / exercise banners alone
-    text = re.sub(r"विज्ञान तथा प्रविधि\s*:\s*कक्षा\s*१०\s*", "", text)
-    text = re.sub(r"Science and Technology[^\n]{0,40}", "", text, flags=re.I)
-    text = re.sub(r"\s+", " ", text).strip()
+    text = clean_passage_text(content)
     if len(text) < 40:
         return False
     letters = re.findall(r"[A-Za-z\u0900-\u097F]", text)
     if len(letters) < 24:
         return False
-    # Garbled Preeti→Unicode often leaves consonant clusters like ज्ञटघ / क्््
-    if re.search(r"ज्ञट|टघ|क््|ज्ञ्|्््|[A-Za-z]{0,2}[ीुूेैोौंँः]{3,}", text):
+    # Still-garbled clusters after cleaning
+    if re.search(r"ज्ञट|टघ|क््|ज्ञ्|्््|(?:\sद्द\s){2,}", text):
         return False
-    # Prefer content with normal word separators / punctuation
     words = re.findall(r"[A-Za-z\u0900-\u097F]{3,}", text)
-    return len(words) >= 6
+    if len(words) < 6:
+        return False
+    # Too many leftover short halant fragments → unusable for student prompts
+    junk = len(re.findall(r"[\u0900-\u097F]्(?![\u0900-\u097F])", text))
+    return junk <= max(2, len(words) // 8)
 
 
 def filter_readable_passages(passages: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    good = [p for p in passages if is_readable_passage(p.get("content"))]
-    return good or passages
+    cleaned: list[dict[str, Any]] = []
+    for p in passages:
+        text = clean_passage_text(p.get("content"))
+        if not is_readable_passage(text):
+            continue
+        item = dict(p)
+        item["content"] = text
+        cleaned.append(item)
+    return cleaned or passages
 
 
 def retrieve_passages(
@@ -369,6 +387,7 @@ def chapter_passages_for_practice(
 def to_source_refs(passages: list[dict[str, Any]]) -> list[SourceReference]:
     refs: list[SourceReference] = []
     for p in passages:
+        excerpt = clean_passage_text(p.get("content") or p.get("preview") or "")
         refs.append(
             SourceReference(
                 document_id=p.get("document_id"),
@@ -377,7 +396,7 @@ def to_source_refs(passages: list[dict[str, Any]]) -> list[SourceReference]:
                 page_number=p.get("page_number"),
                 chapter_id=p.get("chapter_id"),
                 topic_id=p.get("topic_id"),
-                excerpt=(p.get("content") or p.get("preview") or "")[:280],
+                excerpt=excerpt[:280],
                 score=p.get("score"),
             )
         )
@@ -393,7 +412,7 @@ def build_context_block(passages: list[dict[str, Any]]) -> str:
         page = p.get("page_number")
         page_bit = f", p.{page}" if page else ""
         sample = " [SAMPLE DATA]" if p.get("is_sample") else ""
-        content = p.get("content") or p.get("preview") or ""
+        content = clean_passage_text(p.get("content") or p.get("preview") or "")
         parts.append(f"[{i}] {label}{page_bit}{sample}:\n{content}")
     return "\n\n".join(parts)
 

@@ -23,6 +23,7 @@ from app.schemas.common import AssessmentConfig, EvaluationOut, SourceReference
 from app.services.inference import get_inference
 from app.services.rag import (
     build_context_block,
+    clean_passage_text,
     filter_readable_passages,
     is_grounding_sufficient,
     is_readable_passage,
@@ -341,12 +342,7 @@ def _question_bank_for_topic(topic: Topic) -> dict[str, list[tuple[str, float, l
 
 
 def _snippet_prompt(content: str, max_len: int = 140) -> str:
-    text = re.sub(r"\s+", " ", (content or "").strip())
-    # Drop repeated textbook running headers / exercise banners
-    text = re.sub(r"विज्ञान तथा प्रविधि\s*:\s*कक्षा\s*१०\s*", "", text)
-    text = re.sub(r"Science and Technology[^\n]{0,40}", "", text, flags=re.I)
-    text = re.sub(r"अभ्यास\s*[०-९0-9]*\s*", "", text)
-    text = re.sub(r"\s+", " ", text).strip(" .")
+    text = clean_passage_text(content)
     if len(text) <= max_len:
         return text
     return text[: max_len - 1].rstrip() + "…"
@@ -358,17 +354,45 @@ def _fallback_bank_from_passages(
 ) -> dict[str, list[tuple[str, float, list[str]]]]:
     snippets = []
     for p in filter_readable_passages(passages)[:12]:
-        content = (p.get("content") or "").strip()
+        content = clean_passage_text(p.get("content"))
         if is_readable_passage(content):
             snippets.append(content)
+    clean_title = re.sub(r"\s*[—\-]\s*Overview\s*$", "", chapter_title, flags=re.I).strip()
     if not snippets:
-        snippets = [f"Key ideas from {chapter_title}"]
+        # Chapter-level prompts without embedding OCR junk
+        return {
+            "easy": [
+                (f"Define the main idea of “{clean_title}” as used in the Grade 10 textbook.", 1.0, [clean_title]),
+                (f"List two textbook examples from “{clean_title}”.", 1.0, [clean_title]),
+            ],
+            "medium": [
+                (f"Explain one key concept from “{clean_title}” with a textbook example.", 2.0, [clean_title]),
+                (f"State two important textbook points taught in “{clean_title}”.", 2.0, [clean_title]),
+                (f"Write the essential SEE points for a question from “{clean_title}”.", 2.0, [clean_title]),
+            ],
+            "hard": [
+                (
+                    f"Write a full SEE-style answer from “{clean_title}” (definition, key points, example/formula).",
+                    4.0,
+                    [clean_title],
+                ),
+                (
+                    f"Distinguish two related ideas in “{clean_title}” and mention a common student mistake.",
+                    4.0,
+                    [clean_title],
+                ),
+                (
+                    f"A student gave a short incomplete answer from “{clean_title}”. Write an improved full-mark response.",
+                    4.0,
+                    [clean_title],
+                ),
+            ],
+        }
 
     def pts(text: str) -> list[str]:
         parts = [s.strip() for s in re.split(r"[.;।]\s+", text) if len(s.strip()) > 18]
         return parts[:4] or [text[:160]]
 
-    clean_title = re.sub(r"\s*[—\-]\s*Overview\s*$", "", chapter_title, flags=re.I).strip()
     s0 = snippets[0]
     s1 = snippets[min(1, len(snippets) - 1)]
     s2 = snippets[min(2, len(snippets) - 1)]
@@ -376,46 +400,46 @@ def _fallback_bank_from_passages(
 
     easy = [
         (
-            f"From “{clean_title}”, what does the textbook say here: “{_snippet_prompt(s0)}”? Give a short definition.",
+            f"From “{clean_title}”, what does the textbook mean by: “{_snippet_prompt(s0)}”? Give a short definition.",
             1.0,
             pts(s0),
         ),
         (
-            f"List two facts the textbook gives about this idea in “{clean_title}”: “{_snippet_prompt(s1, 100)}”.",
+            f"List two facts the textbook gives in “{clean_title}” about: “{_snippet_prompt(s1, 100)}”.",
             1.0,
             pts(s1),
         ),
     ]
     medium = [
         (
-            f"Explain this textbook idea from “{clean_title}” in your own words and add one example: “{_snippet_prompt(s2)}”.",
+            f"Explain this idea from “{clean_title}” in your own words with one example: “{_snippet_prompt(s2)}”.",
             2.0,
             pts(s2),
         ),
         (
-            f"Using “{clean_title}”, answer in SEE style (about 2 marks): why is this important — “{_snippet_prompt(s3, 110)}”?",
+            f"In SEE style (about 2 marks), state why this “{clean_title}” point matters: “{_snippet_prompt(s3, 110)}”.",
             2.0,
             pts(s3),
         ),
         (
-            f"State the essential points from “{clean_title}” for: “{_snippet_prompt(s0, 100)}”.",
+            f"State the essential textbook points from “{clean_title}” for: “{_snippet_prompt(s0, 100)}”.",
             2.0,
             pts(s0),
         ),
     ]
     hard = [
         (
-            f"Write a full SEE answer from “{clean_title}” covering definition, key points, and example/formula for: “{_snippet_prompt(s0, 90)}”.",
+            f"Write a full SEE answer from “{clean_title}” (definition, key points, example/formula) on: “{_snippet_prompt(s0, 90)}”.",
             4.0,
             pts(s0),
         ),
         (
-            f"Compare or relate these chapter ideas from “{clean_title}”: (1) “{_snippet_prompt(s1, 80)}” (2) “{_snippet_prompt(s2, 80)}”.",
+            f"Compare these two ideas from “{clean_title}”: (1) “{_snippet_prompt(s1, 80)}” (2) “{_snippet_prompt(s2, 80)}”.",
             4.0,
             pts(s1) + pts(s2),
         ),
         (
-            f"A student wrote a weak answer on “{clean_title}”. Write an improved full-mark response using: “{_snippet_prompt(s3)}”.",
+            f"Improve a weak student answer on this “{clean_title}” point into a full-mark response: “{_snippet_prompt(s3)}”.",
             4.0,
             pts(s3),
         ),
@@ -469,21 +493,36 @@ Rules:
         if not match:
             return None
         raw = match.group(0)
-        try:
-            data = json.loads(raw)
-        except json.JSONDecodeError:
-            # Models often emit invalid escapes in Nepali/English mixed strings
-            repaired = re.sub(r'\\(?!["\\/bfnrtu])', r"\\\\", raw)
-            data = json.loads(repaired)
+        data = None
+        for candidate in (
+            raw,
+            re.sub(r'\\(?!["\\/bfnrtu])', r"\\\\", raw),
+            re.sub(r",\s*([}\]])", r"\1", re.sub(r'\\(?!["\\/bfnrtu])', r"\\\\", raw)),
+        ):
+            try:
+                data = json.loads(candidate)
+                break
+            except json.JSONDecodeError:
+                continue
+        if data is None:
+            # Last resort: pull individual question objects
+            objs = re.findall(r"\{[^{}]*\"prompt\"[^{}]*\}", raw)
+            questions = []
+            for chunk in objs:
+                try:
+                    questions.append(json.loads(re.sub(r'\\(?!["\\/bfnrtu])', r"\\\\", chunk)))
+                except json.JSONDecodeError:
+                    continue
+            data = {"questions": questions}
         questions = data.get("questions") or []
         cleaned: list[dict] = []
         for q in questions:
-            prompt_text = (q.get("prompt") or "").strip()
+            prompt_text = clean_passage_text(q.get("prompt") or "")
             if len(prompt_text) < 12:
                 continue
             if "overview" in prompt_text.lower():
                 continue
-            if not is_readable_passage(prompt_text) and re.search(r"ज्ञट|टघ|्््", prompt_text):
+            if re.search(r"ज्ञ[ठडटछण्]|टघ|्््|(?:\sद्द\s){2,}", prompt_text):
                 continue
             diff = (q.get("difficulty") or "medium").lower()
             if diff not in {"easy", "medium", "hard"}:
