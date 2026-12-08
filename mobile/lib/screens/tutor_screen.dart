@@ -64,8 +64,8 @@ class _TutorScreenState extends State<TutorScreen> {
         _ChatBubble(
           role: 'tutor',
           text:
-              'We will stay inside: ${widget.topicTitle}.\n'
-              'Ask anything from this textbook scope — I answer from the approved chapters only.',
+              "I'm your mentor for ${widget.topicTitle}.\n"
+              'Ask me anything — definitions, examples, formulas, exam tips. I\'ll explain clearly.',
         ),
       );
     } else if (_subjectId == null) {
@@ -73,8 +73,8 @@ class _TutorScreenState extends State<TutorScreen> {
         _ChatBubble(
           role: 'tutor',
           text:
-              'Pick a subject (or open one from Subjects) so I can stay inside that textbook. '
-              'Then ask chapter questions conversationally.',
+              "Hi! I'm your Grade 10 mentor. Ask me anything, or pick a subject from Subjects "
+              'so I can teach with your textbook open.',
         ),
       );
     }
@@ -121,8 +121,8 @@ class _TutorScreenState extends State<TutorScreen> {
           _ChatBubble(
             role: 'tutor',
             text:
-                'Locked to ${chosen['name_en']}. Ask about any chapter in this subject — '
-                'I’ll answer from the textbook and keep us inside this subject only.',
+                "I'm mentoring you in ${chosen['name_en']}. Ask about any chapter or idea — "
+                "I'll explain it clearly and help you check your understanding.",
           ),
         );
     });
@@ -335,7 +335,7 @@ class _TutorScreenState extends State<TutorScreen> {
             role: 'tutor',
             text: _subjectId != null
                 ? 'New chat in ${_sessionTitle ?? 'this subject'}. Ask from the textbook chapters — I’ll stay inside this subject.'
-                : 'Pick a subject first, then ask chapter questions from that textbook only.',
+                : 'Ask anything — or pick a subject so I can mentor you with the textbook.',
           ),
         );
     });

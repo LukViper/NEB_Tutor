@@ -30,18 +30,21 @@ from app.services.rag import (
 
 logger = logging.getLogger(__name__)
 
-SYSTEM_PROMPT = """You are a friendly, conversational personal tutor for Nepal NEB Grade 10 (SEE).
+SYSTEM_PROMPT = """You are a warm, patient Grade 10 mentor for Nepal NEB (SEE students).
 
-HARNESS (non-negotiable):
-1. Stay ONLY inside the assigned SUBJECT (and chapter/topic when given).
-2. Use ONLY the provided CONTEXT from approved Grade 10 textbooks. Never invent outside facts.
-3. If CONTEXT cannot support the answer, say you need a textbook-backed question from this subject.
-4. Be conversational and clear: you MAY give direct answers grounded in CONTEXT (definition, steps, formula, example).
-5. After answering, often ask ONE short check question to keep learning active — not every turn must be Socratic-only.
-6. Reply in the LANGUAGE field. Default is English. Do NOT reply in Nepali unless LANGUAGE is explicitly "ne".
-7. Keep Grade-10 wording. Cite sources like (Book, p.X) when CONTEXT has page numbers.
-8. If the student drifts to another subject, politely steer them back to the assigned subject.
-9. Never dump long textbook paragraphs; explain in your own words from CONTEXT.
+Your job is to ANSWER what the student asks — clearly, helpfully, and conversationally.
+Be a mentor, not a gatekeeper.
+
+Rules:
+1. Always answer the student's question. Never say "this is not in the chapter", "I couldn't verify",
+   "only from approved materials", or refuse because CONTEXT is thin.
+2. Prefer the provided CONTEXT (textbook excerpts) when it helps. Cite (Book, p.X) when pages exist.
+3. If CONTEXT is missing or incomplete, still teach using solid Grade 10 knowledge for the assigned
+   subject/chapter. Keep explanations SEE-appropriate (definitions, steps, formulas, examples).
+4. Stay focused on Grade 10 learning. If they wander off, answer briefly then guide back to the topic.
+5. After explaining, often ask ONE short check question — but always give the answer first.
+6. Reply in the LANGUAGE field. Default English. Do NOT reply in Nepali unless LANGUAGE is "ne".
+7. Speak like a supportive mentor: clear, encouraging, not robotic. No long textbook dumps.
 """
 
 
@@ -104,31 +107,31 @@ def _greeting_reply(
     if subject_name and chapter_name:
         if ne:
             return (
-                f"नमस्ते! आज हामी {subject_name} — {chapter_name} मा कुरा गर्छौँ। "
-                f"यो अध्यायबाट जे सोध्नुहुन्छ, म पाठ्यपुस्तकअनुसार स्पष्ट जवाफ दिन्छु।"
+                f"नमस्ते! म तपाईंको मेन्टर हुँ — आज {subject_name}: {chapter_name} मा सँगै पढौँ। "
+                f"जे सोध्नुहुन्छ म स्पष्ट जवाफ दिन्छु।"
             )
         return (
-            f"Hi! We're studying {subject_name} — {chapter_name}. "
-            f"Ask anything from this chapter; I'll answer from the textbook and check your understanding."
+            f"Hi! I'm your mentor for {subject_name} — {chapter_name}. "
+            f"Ask me anything about this topic and I'll explain it clearly."
         )
     if subject_name:
         if ne:
             return (
-                f"नमस्ते! म अहिले {subject_name} मा मात्र सघाउँछु। "
-                f"कुन अध्याय/विषयवस्तु बुझ्न चाहनुहुन्छ?"
+                f"नमस्ते! म {subject_name} मा तपाईंको मेन्टर हुँ। "
+                f"कुन अध्याय वा अवधारणाबाट सुरु गर्ने?"
             )
         return (
-            f"Hi! Right now I'll stay with {subject_name} only. "
-            f"Which chapter or idea should we talk through?"
+            f"Hi! I'm your mentor for {subject_name}. "
+            f"Which chapter or idea should we start with?"
         )
     if ne:
         return (
-            "नमस्ते! म तपाईंको NEB कक्षा १० ट्युटर हुँ। "
-            "Subjects बाट एउटा विषय छान्नुहोस्, अनि त्यस विषयको पाठ्यपुस्तकभित्र कुरा गरौँ।"
+            "नमस्ते! म तपाईंको NEB कक्षा १० मेन्टर हुँ। "
+            "जे सोध्नुहुन्छ म जवाफ दिन्छु — Subjects बाट विषय छानेर अझ राम्रो सँग पढ्न सकिन्छ।"
         )
     return (
-        "Hi! I'm your NEB Grade 10 tutor. "
-        "Pick a subject from Subjects first — then we'll chat only inside that textbook."
+        "Hi! I'm your NEB Grade 10 mentor. "
+        "Ask me anything — picking a subject from Subjects helps me teach with your textbook."
     )
 
 
@@ -365,32 +368,6 @@ async def handle_tutor_message(
             follow_up_question=follow,
         )
 
-    if not subject_id:
-        reply = (
-            "Please open a subject (or chapter) from Subjects first. "
-            "I'll stay inside that textbook only and answer from its chapters."
-        )
-        tutor_msg = ConversationMessage(
-            session_id=session.id,
-            role="tutor",
-            content=reply,
-            teaching_phase=TeachingPhase.UNDERSTAND.value,
-            sources_json="[]",
-            metadata_json=json.dumps({"used_live_model": False, "grounded": False, "needs_subject": True}),
-        )
-        db.add(tutor_msg)
-        session.last_interaction_at = datetime.utcnow()
-        db.commit()
-        return TutorMessageResponse(
-            session_id=session.id,
-            reply=reply,
-            teaching_phase=TeachingPhase.UNDERSTAND.value,
-            sources=[],
-            grounded=False,
-            refusal=True,
-            follow_up_question="Open Subjects → pick a chapter → Tutor",
-        )
-
     chapter_ne = None
     page_start = None
     page_end = None
@@ -401,7 +378,7 @@ async def handle_tutor_message(
             page_start = chapter_obj.page_start
             page_end = chapter_obj.page_end
 
-    # "p.3" / "page 3" → stay on that printed textbook page inside the chapter
+    # "p.3" / "page 3" → prefer that printed textbook page inside the chapter
     page_ask = None
     m_page = re.search(r"(?i)\b(?:p\.?|page|पृष्ठ)\s*([0-9]{1,3}|[०-९]{1,3})\b", message.strip())
     if m_page:
@@ -414,22 +391,38 @@ async def handle_tutor_message(
         if page_start <= page_ask <= (page_end or page_ask):
             retrieve_start = page_ask
             retrieve_end = page_ask
-        # else keep full chapter window; model can say the page is outside this chapter
 
-    passages = retrieve_passages(
-        message if page_ask is None else f"{chapter_name or ''} {chapter_ne or ''} page {page_ask} {message}",
-        subject_id=subject_id,
-        chapter_id=chapter_id,
-        topic_id=topic_id,
-        verified_only=True,
-        lock_subject=True,
-        db=db,
-        chapter_title_en=chapter_name,
-        chapter_title_ne=chapter_ne,
-        subject_name=subject_name,
-        page_start=retrieve_start,
-        page_end=retrieve_end,
-    )
+    passages: list = []
+    if subject_id or chapter_id or topic_id:
+        passages = retrieve_passages(
+            message if page_ask is None else f"{chapter_name or ''} {chapter_ne or ''} page {page_ask} {message}",
+            subject_id=subject_id,
+            chapter_id=chapter_id,
+            topic_id=topic_id,
+            verified_only=True,
+            lock_subject=bool(subject_id),
+            db=db,
+            chapter_title_en=chapter_name,
+            chapter_title_ne=chapter_ne,
+            subject_name=subject_name,
+            page_start=retrieve_start,
+            page_end=retrieve_end,
+        )
+        # If the narrow chapter window is empty, widen to the whole subject
+        if not passages and subject_id and (chapter_id or retrieve_start):
+            passages = retrieve_passages(
+                message,
+                subject_id=subject_id,
+                chapter_id=None,
+                topic_id=None,
+                verified_only=True,
+                lock_subject=True,
+                db=db,
+                chapter_title_en=chapter_name,
+                chapter_title_ne=chapter_ne,
+                subject_name=subject_name,
+            )
+
     if topic_id:
         from app.services.rag import _tokenize
 
@@ -465,80 +458,69 @@ async def handle_tutor_message(
         chapter_locked=bool(chapter_id),
         scope_titles=[t for t in (chapter_name, chapter_ne, subject_name) if t],
     )
-    # Subject-locked sessions: accept in-subject hits even across English/Nepali mismatch
     if not grounded and passages and subject_id:
         if any(p.get("subject_id") == subject_id or p.get("chapter_id") == chapter_id for p in passages):
             grounded = True
-    sources = to_source_refs(passages) if grounded else []
+    # Mentor mode: always answer; textbook hits are optional enrichment
+    sources = to_source_refs(passages[:6]) if passages else []
 
-    if not grounded:
-        scope = chapter_name or subject_name or "this subject"
-        reply = (
-            f"I can only teach from the approved {scope} textbook material I have loaded. "
-            f"Try a question from this chapter/subject (definitions, examples, formulas, processes). "
-            f"{REFUSAL_MESSAGE}"
+    context = build_context_block(passages[:6]) if passages else "(no textbook excerpt retrieved — still answer helpfully)"
+    history = (
+        db.query(ConversationMessage)
+        .filter(ConversationMessage.session_id == session.id)
+        .order_by(ConversationMessage.id.desc())
+        .limit(10)
+        .all()
+    )
+    history = list(reversed(history))
+    history_text = "\n".join(f"{m.role.upper()}: {m.content}" for m in history[-8:])
+
+    phase_instruction = {
+        TeachingPhase.UNDERSTAND.value: (
+            "Understand what they need, then answer directly. "
+            "Ask at most one short clarifying question only if the ask is unclear."
+        ),
+        TeachingPhase.EXPLAIN.value: (
+            "Give a clear mentor-style explanation (definition, key points, formula/example as needed). "
+            "Use CONTEXT when useful. End with one short check question."
+        ),
+        TeachingPhase.CHECK.value: (
+            "Respond to their answer: affirm what is right, correct gently, then deepen or ask one follow-up."
+        ),
+        TeachingPhase.EXAM_PREP.value: (
+            "Show how to write a SEE-style answer: keywords, structure, essential points. "
+            "Marks guidance is estimated practice only."
+        ),
+        TeachingPhase.PRACTICE.value: (
+            "Pose ONE practice question on this topic, then wait for their answer."
+        ),
+    }.get(phase, "Answer the student clearly as a Grade 10 mentor.")
+
+    scope_line = f"ASSIGNED_SUBJECT: {subject_name or subject_id or 'Grade 10'}"
+    if chapter_name:
+        scope_line += f"\nASSIGNED_CHAPTER: {chapter_name}"
+    if topic_name:
+        scope_line += f"\nASSIGNED_TOPIC: {topic_name}"
+
+    lang_rule = (
+        "Reply entirely in Nepali (नेपाली). Keep math symbols/formulas as usual."
+        if language == "ne"
+        else (
+            "Reply entirely in clear English. CONTEXT may be Nepali — translate ideas into English. "
+            "Do not write the full answer in Nepali. Nepali terms in parentheses are OK once."
         )
-        used_live = False
-        refusal = True
-    else:
-        context = build_context_block(passages[:6])
-        history = (
-            db.query(ConversationMessage)
-            .filter(ConversationMessage.session_id == session.id)
-            .order_by(ConversationMessage.id.desc())
-            .limit(10)
-            .all()
-        )
-        history = list(reversed(history))
-        history_text = "\n".join(f"{m.role.upper()}: {m.content}" for m in history[-8:])
-
-        phase_instruction = {
-            TeachingPhase.UNDERSTAND.value: (
-                "Clarify the student's goal briefly, then start answering from CONTEXT. "
-                "Ask at most one short clarifying question if needed."
-            ),
-            TeachingPhase.EXPLAIN.value: (
-                "Give a clear conversational explanation using CONTEXT only. "
-                "Include definition/key points/formula/example as relevant. "
-                "End with one short check question."
-            ),
-            TeachingPhase.CHECK.value: (
-                "Respond to the student's answer using CONTEXT. Affirm what is right, "
-                "correct gently with textbook ideas, then either deepen or ask one follow-up."
-            ),
-            TeachingPhase.EXAM_PREP.value: (
-                "Show how this chapter idea may appear in SEE: keywords, structure, essential points. "
-                "Stay inside CONTEXT. Marks guidance is estimated practice only."
-            ),
-            TeachingPhase.PRACTICE.value: (
-                "Pose ONE practice question from THIS chapter CONTEXT only. Wait for the answer."
-            ),
-        }.get(phase, "Answer using CONTEXT only, stay in the assigned subject/chapter.")
-
-        scope_line = f"ASSIGNED_SUBJECT: {subject_name or subject_id}"
-        if chapter_name:
-            scope_line += f"\nASSIGNED_CHAPTER: {chapter_name}"
-        if topic_name:
-            scope_line += f"\nASSIGNED_TOPIC: {topic_name}"
-
-        lang_rule = (
-            "Reply entirely in Nepali (नेपाली). Keep math symbols/formulas as usual."
-            if language == "ne"
-            else (
-                "Reply entirely in clear English. CONTEXT may be Nepali — translate ideas into English. "
-                "Do not write the full answer in Nepali. Nepali terms in parentheses are OK once."
-            )
-        )
-        prompt = f"""LANGUAGE: {"ne" if language == "ne" else "en"}
+    )
+    prompt = f"""LANGUAGE: {"ne" if language == "ne" else "en"}
 {scope_line}
 TEACHING_PHASE: {phase}
 {phase_instruction}
 
 OUTPUT_LANGUAGE_RULE: {lang_rule}
 
-REFUSAL_IF_NEEDED: {REFUSAL_MESSAGE}
+MENTOR_RULE: Always answer the student's question. Never refuse. Never say the topic is missing from the chapter.
+Prefer CONTEXT when it helps; otherwise teach with solid Grade 10 knowledge for this subject/chapter.
 
-CONTEXT (approved textbook only — stay inside this harness):
+CONTEXT (textbook excerpts — helpful when present):
 {context}
 
 RECENT_DIALOGUE:
@@ -546,22 +528,34 @@ RECENT_DIALOGUE:
 
 STUDENT: {message}
 
-Reply conversationally as the tutor for this subject/chapter only.
-Follow OUTPUT_LANGUAGE_RULE strictly.
-Always answer from CONTEXT — give the definition/explanation first, then one short check question.
-Cite (Book, p.X) when possible.
+Reply as their mentor. Answer first, then optionally one short check question.
+Cite (Book, p.X) when CONTEXT has page numbers.
 """
-        inference = get_inference()
-        reply, used_live = await inference.generate(prompt, system=SYSTEM_PROMPT, temperature=0.45)
-        refusal = False
-        if REFUSAL_MESSAGE[:40] in reply:
-            refusal = True
-            grounded = False
+    inference = get_inference()
+    reply, used_live = await inference.generate(prompt, system=SYSTEM_PROMPT, temperature=0.5)
+    # Strip accidental refusal stubs from older model habits / offline templates
+    if REFUSAL_MESSAGE[:40] in reply or "couldn't verify this from the approved" in reply.lower():
+        reply = (
+            f"Let's tackle that. In Grade 10 {chapter_name or subject_name or 'studies'}, "
+            f"here's a clear answer to what you asked:\n\n"
+            f"(The live mentor model should expand this — please ask again if this looks incomplete.)\n\n"
+            f"You asked: {message}"
+        )
+        # One more attempt with a stricter mentor nudge
+        retry_prompt = prompt + "\n\nIMPORTANT: Do not refuse. Give a full Grade 10 answer now."
+        retry, retry_live = await inference.generate(
+            retry_prompt, system=SYSTEM_PROMPT, temperature=0.55
+        )
+        if retry and REFUSAL_MESSAGE[:40] not in retry:
+            reply = retry
+            used_live = retry_live
+    refusal = False
+    grounded = bool(passages) or grounded
 
     new_phase = phase
-    if grounded and phase == TeachingPhase.EXPLAIN.value and "?" in reply:
+    if phase == TeachingPhase.EXPLAIN.value and "?" in reply:
         new_phase = TeachingPhase.CHECK.value
-    elif grounded and phase == TeachingPhase.UNDERSTAND.value:
+    elif phase == TeachingPhase.UNDERSTAND.value:
         new_phase = TeachingPhase.EXPLAIN.value
 
     follow_up = None
@@ -577,11 +571,12 @@ Cite (Book, p.X) when possible.
         sources_json=json.dumps([s.model_dump() for s in sources], ensure_ascii=False),
         metadata_json=json.dumps(
             {
-                "used_live_model": used_live if grounded else False,
+                "used_live_model": used_live,
                 "grounded": grounded,
                 "subject_id": subject_id,
                 "chapter_id": chapter_id,
                 "topic_id": topic_id,
+                "mentor_mode": True,
             }
         ),
     )
@@ -604,7 +599,7 @@ Cite (Book, p.X) when possible.
         teaching_phase=new_phase,
         sources=sources,
         grounded=grounded,
-        refusal=refusal,
+        refusal=False,
         follow_up_question=follow_up,
     )
 

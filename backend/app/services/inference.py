@@ -163,10 +163,7 @@ class NemotronProvider(InferenceProvider):
 
 
 class OfflineFallbackProvider(InferenceProvider):
-    """Deterministic grounded helper used when Nemotron is unavailable.
-
-    Does NOT invent curriculum facts. Only formats retrieved context or refuses.
-    """
+    """Simple mentor-style helper when Nemotron is unavailable."""
 
     async def is_available(self) -> AIStatus:
         settings = get_settings()
@@ -185,22 +182,36 @@ class OfflineFallbackProvider(InferenceProvider):
         temperature: float = 0.3,
         max_tokens: int = 1024,
     ) -> str:
-        if "CONTEXT:" in prompt:
-            after = prompt.split("CONTEXT:", 1)[1]
-            context = after.split("STUDENT:", 1)[0].strip() if "STUDENT:" in after else after.strip()
-            if not context or context.lower() in {"none", "n/a", "(none)"}:
-                return REFUSAL_MESSAGE
-            student = ""
-            if "STUDENT:" in prompt:
-                student = prompt.split("STUDENT:", 1)[1].strip()[:280]
+        student = ""
+        if "STUDENT:" in prompt:
+            student = prompt.split("STUDENT:", 1)[1].strip()[:280]
+        context = ""
+        for marker in ("CONTEXT (textbook excerpts", "CONTEXT (approved", "CONTEXT:"):
+            if marker in prompt:
+                after = prompt.split(marker, 1)[1]
+                context = after.split("RECENT_DIALOGUE:", 1)[0].strip() if "RECENT_DIALOGUE:" in after else after
+                context = context.split("STUDENT:", 1)[0].strip()
+                break
+        thin = (not context) or context.lower().startswith("(no textbook") or context.lower() in {
+            "none",
+            "n/a",
+            "(none)",
+        }
+        if thin:
             return (
-                "Based only on the approved Grade 10 materials provided:\n\n"
-                f"{context[:1200]}\n\n"
-                "Check: Can you restate the key idea in your own words?\n"
-                "(AI model offline — configure NVIDIA Nemotron API for interactive Socratic tutoring.)"
-                + (f"\n\nYou asked: {student}" if student else "")
+                "I'm here as your Grade 10 mentor. "
+                f"You asked: {student or 'about this topic'}.\n\n"
+                "The live AI model is offline right now, so I can't give a full interactive explanation. "
+                "Please try again in a moment, or ask your teacher to confirm the details.\n\n"
+                "Meanwhile: break the question into definition → key points → one example — that SEE pattern always helps."
             )
-        return REFUSAL_MESSAGE
+        return (
+            "Here's what your textbook notes say about this:\n\n"
+            f"{context[:1200]}\n\n"
+            "Try restating the key idea in your own words — I'm here to check you.\n"
+            "(Live mentor model offline — set NVIDIA_API_KEY for fuller chat.)"
+            + (f"\n\nYou asked: {student}" if student else "")
+        )
 
 
 class InferenceRouter:
