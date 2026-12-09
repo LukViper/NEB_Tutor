@@ -10,6 +10,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.api.routers import (
+    admin_routes,
     assessment_routes,
     curriculum_routes,
     ocr_routes,
@@ -75,6 +76,8 @@ def create_app() -> FastAPI:
     app.include_router(assessment_routes.router, prefix="/api")
     app.include_router(progress_routes.router, prefix="/api")
     app.include_router(ocr_routes.router, prefix="/api")
+    app.include_router(admin_routes.router, prefix="/api")
+    app.include_router(admin_routes.ui_router)
 
     @app.get("/")
     def root():
