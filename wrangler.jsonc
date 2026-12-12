@@ -1,0 +1,39 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "neb-tutor-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-12-12",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true
+  },
+  "vars": {
+    "DEBUG": "false",
+    "INFERENCE_BASE_URL": "https://integrate.api.nvidia.com/v1",
+    "INFERENCE_MODEL": "nvidia/nemotron-3.5-bolt-e4b",
+    "INFERENCE_TIMEOUT_SECONDS": "120"
+  },
+  "containers": [
+    {
+      "class_name": "NebTutor",
+      "image": "./Dockerfile",
+      "max_instances": 1,
+      "instance_type": "standard-1",
+      "name": "neb-tutor"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      {
+        "name": "NEB_TUTOR",
+        "class_name": "NebTutor"
+      }
+    ]
+  },
+  "migrations": [
+    {
+      "tag": "v1",
+      "new_sqlite_classes": ["NebTutor"]
+    }
+  ]
+}

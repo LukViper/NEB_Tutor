@@ -1,0 +1,17 @@
+{
+  "name": "neb-tutor-cloudflare",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Cloudflare Worker proxy for the NEB Tutor FastAPI container",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "tail": "wrangler tail"
+  },
+  "devDependencies": {
+    "@cloudflare/containers": "^0.0.30",
+    "@cloudflare/workers-types": "^4.20251210.0",
+    "typescript": "^5.9.3",
+    "wrangler": "^4.173.1"
+  }
+}

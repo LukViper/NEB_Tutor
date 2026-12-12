@@ -12,27 +12,122 @@ class AppState extends ChangeNotifier {
   Map<String, dynamic>? dashboard;
   List<dynamic> subjects = [];
   bool loading = false;
+  bool ready = false;
   String? error;
   bool darkMode = false;
   String language = 'en';
   String? customApiBase;
+  String? authToken;
+
+  bool get isAuthenticated =>
+      authToken != null && authToken!.isNotEmpty && student != null;
 
   Future<void> init() async {
     final prefs = await SharedPreferences.getInstance();
     darkMode = prefs.getBool('darkMode') ?? false;
     language = prefs.getString('language') ?? 'en';
     customApiBase = prefs.getString('apiBase');
-    if (customApiBase != null && customApiBase!.isNotEmpty) {
-      // Recreate client with custom base — simple approach: store override on ApiClient via new instance
+    authToken = prefs.getString('authToken');
+    client.authToken = authToken;
+    if (authToken != null && authToken!.isNotEmpty) {
+      await refreshAll();
+    } else {
+      ready = true;
+      notifyListeners();
     }
-    await refreshAll();
   }
 
   ApiClient get client {
-    if (customApiBase != null && customApiBase!.isNotEmpty) {
-      return ApiClient(baseUrl: customApiBase);
+    final c = (customApiBase != null && customApiBase!.isNotEmpty)
+        ? ApiClient(baseUrl: customApiBase, authToken: authToken)
+        : api;
+    c.authToken = authToken;
+    return c;
+  }
+
+  Future<void> _persistAuth(String? token) async {
+    authToken = token;
+    api.authToken = token;
+    final prefs = await SharedPreferences.getInstance();
+    if (token == null || token.isEmpty) {
+      await prefs.remove('authToken');
+    } else {
+      await prefs.setString('authToken', token);
     }
-    return api;
+  }
+
+  Future<void> login({required String username, required String password}) async {
+    loading = true;
+    error = null;
+    notifyListeners();
+    try {
+      final result = await client.post('/api/auth/login', body: {
+        'username': username,
+        'password': password,
+      }) as Map<String, dynamic>;
+      await _applyAuthResult(result);
+    } catch (e) {
+      error = e.toString();
+      rethrow;
+    } finally {
+      loading = false;
+      ready = true;
+      notifyListeners();
+    }
+  }
+
+  Future<void> register({
+    required String name,
+    required String username,
+    required String password,
+  }) async {
+    loading = true;
+    error = null;
+    notifyListeners();
+    try {
+      final result = await client.post('/api/auth/register', body: {
+        'name': name,
+        'username': username,
+        'password': password,
+        'preferred_language': language,
+        'grade': '10',
+      }) as Map<String, dynamic>;
+      await _applyAuthResult(result);
+    } catch (e) {
+      error = e.toString();
+      rethrow;
+    } finally {
+      loading = false;
+      ready = true;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _applyAuthResult(Map<String, dynamic> result) async {
+    final token = result['token']?.toString();
+    if (token == null || token.isEmpty) {
+      throw ApiException('Login response missing token');
+    }
+    await _persistAuth(token);
+    student = Map<String, dynamic>.from(result['student'] as Map);
+    language = student?['preferred_language']?.toString() ?? language;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('language', language);
+    await refreshAll();
+  }
+
+  Future<void> logout() async {
+    try {
+      if (authToken != null) {
+        await client.post('/api/auth/logout');
+      }
+    } catch (_) {}
+    student = null;
+    dashboard = null;
+    subjects = [];
+    await _persistAuth(null);
+    ready = true;
+    notifyListeners();
   }
 
   Future<void> setDarkMode(bool value) async {
@@ -64,7 +159,9 @@ class AppState extends ChangeNotifier {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString('apiBase', customApiBase!);
     notifyListeners();
-    await refreshAll();
+    if (isAuthenticated) {
+      await refreshAll();
+    }
   }
 
   Future<void> refreshAll() async {
@@ -72,13 +169,29 @@ class AppState extends ChangeNotifier {
     error = null;
     notifyListeners();
     try {
-      student = await client.get('/api/students/default') as Map<String, dynamic>;
+      if (authToken == null || authToken!.isEmpty) {
+        student = null;
+        dashboard = null;
+        subjects = [];
+        return;
+      }
+      student = await client.get('/api/auth/me') as Map<String, dynamic>;
       dashboard = await client.get('/api/dashboard/${student!['id']}') as Map<String, dynamic>;
       subjects = await client.get('/api/subjects') as List<dynamic>;
+    } on ApiException catch (e) {
+      if (e.statusCode == 401) {
+        await _persistAuth(null);
+        student = null;
+        dashboard = null;
+        subjects = [];
+      } else {
+        error = e.toString();
+      }
     } catch (e) {
       error = e.toString();
     } finally {
       loading = false;
+      ready = true;
       notifyListeners();
     }
   }
@@ -99,7 +212,6 @@ class AppState extends ChangeNotifier {
       'topic_id': topicId,
       'language': language,
     }) as Map<String, dynamic>;
-    // Refresh dashboard in background for resume state
     unawaited(refreshQuiet());
     return result;
   }

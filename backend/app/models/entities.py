@@ -53,6 +53,9 @@ class Student(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     name: Mapped[str] = mapped_column(String(120), nullable=False)
+    username: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True, index=True)
+    password_hash: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    auth_token: Mapped[str | None] = mapped_column(String(64), unique=True, nullable=True, index=True)
     preferred_language: Mapped[str] = mapped_column(String(16), default="en")
     grade: Mapped[str] = mapped_column(String(16), default="10")
     learning_preferences: Mapped[str | None] = mapped_column(Text, nullable=True)

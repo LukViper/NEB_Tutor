@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     default_student_name: str = "Student"
     default_language: str = "en"
 
+    # Protect /admin and /api/admin/* (HTTP Basic). Empty = open (local/dev only).
+    admin_password: str = ""
+    admin_username: str = "admin"
+
     @property
     def upload_path(self) -> Path:
         path = Path(self.upload_dir)

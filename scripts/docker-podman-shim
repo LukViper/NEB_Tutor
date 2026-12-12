@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+# Wrangler Container builds pass Docker-only flags (--provenance, --load).
+# Strip those and forward to Podman.
+set -euo pipefail
+
+raw=("$@")
+stdin_file=""
+
+# If Dockerfile is piped on stdin (-f -), materialize it for Podman.
+for ((i = 0; i < ${#raw[@]}; i++)); do
+  if [[ "${raw[$i]}" == "-f" && $((i + 1)) -lt ${#raw[@]} && "${raw[$((i + 1))]}" == "-" ]] ||
+     [[ "${raw[$i]}" == "--file" && $((i + 1)) -lt ${#raw[@]} && "${raw[$((i + 1))]}" == "-" ]] ||
+     [[ "${raw[$i]}" == "--file=-" ]]; then
+    stdin_file=$(mktemp /tmp/wrangler-dockerfile.XXXXXX)
+    cat > "$stdin_file"
+    break
+  fi
+done
+
+args=()
+skip_next=0
+for ((i = 0; i < ${#raw[@]}; i++)); do
+  arg="${raw[$i]}"
+  if [[ "$skip_next" == 1 ]]; then
+    skip_next=0
+    continue
+  fi
+  case "$arg" in
+    --provenance|--sbom)
+      skip_next=1
+      ;;
+    --provenance=*|--sbom=*|--load)
+      ;;
+    -f|--file)
+      if [[ $((i + 1)) -lt ${#raw[@]} && "${raw[$((i + 1))]}" == "-" && -n "$stdin_file" ]]; then
+        args+=("$arg" "$stdin_file")
+        skip_next=1
+      else
+        args+=("$arg")
+      fi
+      ;;
+    --file=-)
+      args+=("--file=$stdin_file")
+      ;;
+    *)
+      args+=("$arg")
+      ;;
+  esac
+done
+
+exec podman "${args[@]}"

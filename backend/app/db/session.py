@@ -40,7 +40,34 @@ def get_db() -> Generator[Session, None, None]:
 
 
 def init_db() -> None:
-    """Create all tables."""
+    """Create all tables and apply lightweight SQLite column migrations."""
     from app import models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    _migrate_sqlite_columns()
+
+
+def _migrate_sqlite_columns() -> None:
+    """Add auth columns to existing SQLite DBs (create_all does not alter)."""
+    if not settings.database_url.startswith("sqlite"):
+        return
+    statements = [
+        "ALTER TABLE students ADD COLUMN username VARCHAR(64)",
+        "ALTER TABLE students ADD COLUMN password_hash VARCHAR(255)",
+        "ALTER TABLE students ADD COLUMN auth_token VARCHAR(64)",
+    ]
+    with engine.begin() as conn:
+        existing = {
+            row[1]
+            for row in conn.exec_driver_sql("PRAGMA table_info(students)").fetchall()
+        }
+        for sql in statements:
+            col = sql.rsplit(" ADD COLUMN ", 1)[-1].split(" ", 1)[0]
+            if col not in existing:
+                conn.exec_driver_sql(sql)
+        # Best-effort unique indexes (ignore if already present)
+        for idx_sql in (
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_students_username ON students (username)",
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_students_auth_token ON students (auth_token)",
+        ):
+            conn.exec_driver_sql(idx_sql)

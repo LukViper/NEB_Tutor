@@ -122,6 +122,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
       children: [
         Text('Settings', style: Theme.of(context).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w700)),
         const SizedBox(height: 16),
+        if (state.student != null)
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.person_outline),
+              title: Text(state.student!['name']?.toString() ?? 'Student'),
+              subtitle: Text('@${state.student!['username'] ?? '—'} · Grade ${state.student!['grade'] ?? '10'}'),
+            ),
+          ),
+        const SizedBox(height: 8),
         SwitchListTile(
           title: const Text('Dark theme'),
           value: state.darkMode,
@@ -214,6 +223,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
             }
           },
+        ),
+        const SizedBox(height: 12),
+        OutlinedButton.icon(
+          onPressed: () async {
+            final ok = await showDialog<bool>(
+              context: context,
+              builder: (_) => AlertDialog(
+                title: const Text('Sign out?'),
+                content: const Text('You will need your username and password to sign back in.'),
+                actions: [
+                  TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+                  FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Sign out')),
+                ],
+              ),
+            );
+            if (ok == true) await state.logout();
+          },
+          icon: const Icon(Icons.logout),
+          label: const Text('Sign out'),
         ),
         const SizedBox(height: 12),
         const Text(

@@ -12,6 +12,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.routers import (
     admin_routes,
     assessment_routes,
+    auth_routes,
     curriculum_routes,
     ocr_routes,
     progress_routes,
@@ -70,6 +71,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     app.include_router(system_routes.router, prefix="/api")
+    app.include_router(auth_routes.router, prefix="/api")
     app.include_router(students.router, prefix="/api")
     app.include_router(curriculum_routes.router, prefix="/api")
     app.include_router(tutor_routes.router, prefix="/api")

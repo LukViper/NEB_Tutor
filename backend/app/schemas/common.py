@@ -20,11 +20,14 @@ class StudentCreate(BaseModel):
     preferred_language: str = "en"
     grade: str = "10"
     learning_preferences: str | None = None
+    username: str | None = None
+    password: str | None = None
 
 
 class StudentOut(ORMModel):
     id: int
     name: str
+    username: str | None = None
     preferred_language: str
     grade: str
     learning_preferences: str | None

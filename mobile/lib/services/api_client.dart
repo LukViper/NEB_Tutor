@@ -14,16 +14,26 @@ class ApiException implements Exception {
 }
 
 class ApiClient {
-  ApiClient({String? baseUrl}) : baseUrl = baseUrl ?? AppConfig.apiBaseUrl;
+  ApiClient({String? baseUrl, this.authToken}) : baseUrl = baseUrl ?? AppConfig.apiBaseUrl;
 
   final String baseUrl;
+  String? authToken;
+
+  Map<String, String> _headers({bool json = false}) {
+    final headers = <String, String>{};
+    if (json) headers['Content-Type'] = 'application/json';
+    if (authToken != null && authToken!.isNotEmpty) {
+      headers['Authorization'] = 'Bearer $authToken';
+    }
+    return headers;
+  }
 
   Uri _uri(String path, [Map<String, String>? query]) {
     return Uri.parse('$baseUrl$path').replace(queryParameters: query);
   }
 
   Future<dynamic> get(String path, {Map<String, String>? query}) async {
-    final resp = await http.get(_uri(path, query)).timeout(const Duration(seconds: 30));
+    final resp = await http.get(_uri(path, query), headers: _headers()).timeout(const Duration(seconds: 30));
     return _decode(resp);
   }
 
@@ -31,7 +41,7 @@ class ApiClient {
     final resp = await http
         .post(
           _uri(path),
-          headers: {'Content-Type': 'application/json'},
+          headers: _headers(json: true),
           body: body == null ? null : jsonEncode(body),
         )
         .timeout(const Duration(seconds: 120));
@@ -42,7 +52,7 @@ class ApiClient {
     final resp = await http
         .patch(
           _uri(path),
-          headers: {'Content-Type': 'application/json'},
+          headers: _headers(json: true),
           body: body == null ? null : jsonEncode(body),
         )
         .timeout(const Duration(seconds: 30));
@@ -50,7 +60,7 @@ class ApiClient {
   }
 
   Future<dynamic> delete(String path) async {
-    final resp = await http.delete(_uri(path)).timeout(const Duration(seconds: 30));
+    final resp = await http.delete(_uri(path), headers: _headers()).timeout(const Duration(seconds: 30));
     return _decode(resp);
   }
 
@@ -62,6 +72,7 @@ class ApiClient {
     Map<String, String>? fields,
   }) async {
     final req = http.MultipartRequest('POST', _uri(path));
+    req.headers.addAll(_headers());
     if (fields != null) req.fields.addAll(fields);
     req.files.add(await http.MultipartFile.fromPath(fieldName, filePath, filename: filename));
     final streamed = await req.send().timeout(const Duration(seconds: 120));

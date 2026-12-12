@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import secrets
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import HTMLResponse
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from sqlalchemy import func
 from sqlalchemy.orm import Session, joinedload
 
+from app.config import get_settings
 from app.db.session import get_db
 from app.models import (
     Assessment,
@@ -24,10 +28,44 @@ from app.services.progress import subject_summaries
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 ui_router = APIRouter(tags=["admin-ui"])
+_basic = HTTPBasic(auto_error=False)
+
+
+def require_admin(
+    credentials: HTTPBasicCredentials | None = Depends(_basic),
+) -> None:
+    settings = get_settings()
+    expected = (settings.admin_password or "").strip()
+    if not expected:
+        # Local/dev convenience: leave open when ADMIN_PASSWORD is unset.
+        return
+    if credentials is None:
+        raise HTTPException(
+            status_code=401,
+            detail="Admin login required",
+            headers={"WWW-Authenticate": 'Basic realm="NEB Tutor Admin"'},
+        )
+    user_ok = secrets.compare_digest(
+        credentials.username.encode("utf-8"),
+        (settings.admin_username or "admin").encode("utf-8"),
+    )
+    pass_ok = secrets.compare_digest(
+        credentials.password.encode("utf-8"),
+        expected.encode("utf-8"),
+    )
+    if not (user_ok and pass_ok):
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid admin credentials",
+            headers={"WWW-Authenticate": 'Basic realm="NEB Tutor Admin"'},
+        )
 
 
 @router.get("/overview")
-def admin_overview(db: Session = Depends(get_db)) -> dict:
+def admin_overview(
+    db: Session = Depends(get_db),
+    _: None = Depends(require_admin),
+) -> dict:
     students = db.query(Student).order_by(Student.id.asc()).all()
     total_sessions = db.query(func.count(LearningSession.id)).scalar() or 0
     total_messages = db.query(func.count(ConversationMessage.id)).scalar() or 0
@@ -92,6 +130,7 @@ def admin_overview(db: Session = Depends(get_db)) -> dict:
             {
                 "id": st.id,
                 "name": st.name,
+                "username": st.username,
                 "grade": st.grade,
                 "preferred_language": st.preferred_language,
                 "created_at": st.created_at.isoformat() if st.created_at else None,
@@ -123,7 +162,11 @@ def admin_overview(db: Session = Depends(get_db)) -> dict:
 
 
 @router.get("/students/{student_id}")
-def admin_student_detail(student_id: int, db: Session = Depends(get_db)) -> dict:
+def admin_student_detail(
+    student_id: int,
+    db: Session = Depends(get_db),
+    _: None = Depends(require_admin),
+) -> dict:
     student = db.get(Student, student_id)
     if not student:
         raise HTTPException(404, "Student not found")
@@ -150,8 +193,9 @@ def admin_student_detail(student_id: int, db: Session = Depends(get_db)) -> dict
                 "topic": topic.title_en if topic else f"Topic #{p.topic_id}",
                 "status": p.status,
                 "understanding_score": round(p.understanding_score or 0.0, 1),
-                "mastery_score": round(p.mastery_score or 0.0, 1),
-                "study_minutes": p.study_minutes or 0,
+                "attempts": p.attempts or 0,
+                "weaknesses": p.weaknesses,
+                "next_recommended_activity": p.next_recommended_activity,
                 "last_studied_at": p.last_studied_at.isoformat() if p.last_studied_at else None,
             }
         )
@@ -207,16 +251,17 @@ def admin_student_detail(student_id: int, db: Session = Depends(get_db)) -> dict
     mistakes = (
         db.query(MistakeRecord)
         .filter(MistakeRecord.student_id == student_id)
-        .order_by(MistakeRecord.created_at.desc())
+        .order_by(MistakeRecord.last_seen_at.desc())
         .limit(20)
         .all()
     )
     mistake_list = [
         {
             "id": m.id,
-            "category": m.category,
-            "description": m.description,
-            "created_at": m.created_at.isoformat() if m.created_at else None,
+            "misconception": m.misconception,
+            "correction": m.correction,
+            "frequency": m.frequency or 1,
+            "last_seen_at": m.last_seen_at.isoformat() if m.last_seen_at else None,
         }
         for m in mistakes
     ]
@@ -225,6 +270,7 @@ def admin_student_detail(student_id: int, db: Session = Depends(get_db)) -> dict
         "student": {
             "id": student.id,
             "name": student.name,
+            "username": student.username,
             "grade": student.grade,
             "preferred_language": student.preferred_language,
             "created_at": student.created_at.isoformat() if student.created_at else None,
@@ -438,7 +484,10 @@ ADMIN_HTML = """<!DOCTYPE html>
 
     function renderUsers() {
       const q = (document.getElementById('search').value || '').toLowerCase();
-      const list = allStudents.filter(s => (s.name || '').toLowerCase().includes(q));
+      const list = allStudents.filter(s =>
+        (s.name || '').toLowerCase().includes(q) ||
+        (s.username || '').toLowerCase().includes(q)
+      );
       const el = document.getElementById('userList');
       if (!list.length) {
         el.innerHTML = '<div class="empty">No matching users.</div>';
@@ -447,7 +496,7 @@ ADMIN_HTML = """<!DOCTYPE html>
       el.innerHTML = list.map(s => `
         <div class="user-item ${s.id === selectedId ? 'active' : ''}" onclick="selectUser(${s.id})">
           <div class="user-top">
-            <span class="user-name">${esc(s.name)} <span style="color:var(--muted);font-weight:400">#${s.id}</span></span>
+            <span class="user-name">${esc(s.name)} <span style="color:var(--muted);font-weight:400">@${esc(s.username || '—')} · #${s.id}</span></span>
             <span class="pill">Grade ${esc(s.grade)} · ${esc(s.preferred_language)}</span>
           </div>
           <div class="user-meta">
@@ -494,7 +543,7 @@ ADMIN_HTML = """<!DOCTYPE html>
           <td>${esc(p.topic)}</td>
           <td><span class="pill">${esc(p.status)}</span></td>
           <td>${p.understanding_score}%</td>
-          <td>${p.mastery_score}%</td>
+          <td>${p.attempts}</td>
           <td>${fmtDate(p.last_studied_at)}</td>
         </tr>
       `).join('');
@@ -523,9 +572,10 @@ ADMIN_HTML = """<!DOCTYPE html>
 
       const mistakeRows = (d.mistakes || []).map(m => `
         <tr>
-          <td><span class="pill">${esc(m.category)}</span></td>
-          <td>${esc(m.description)}</td>
-          <td>${fmtDate(m.created_at)}</td>
+          <td>${esc(m.misconception)}</td>
+          <td>${esc(m.correction || '—')}</td>
+          <td>${m.frequency}</td>
+          <td>${fmtDate(m.last_seen_at)}</td>
         </tr>
       `).join('');
 
@@ -543,7 +593,7 @@ ADMIN_HTML = """<!DOCTYPE html>
 
         <div class="section">
           <h3>Topic Progress</h3>
-          ${topicRows ? `<table><thead><tr><th>Subject</th><th>Topic</th><th>Status</th><th>Understanding</th><th>Mastery</th><th>Last Studied</th></tr></thead><tbody>${topicRows}</tbody></table>` : '<div class="empty">No topic progress recorded yet.</div>'}
+          ${topicRows ? `<table><thead><tr><th>Subject</th><th>Topic</th><th>Status</th><th>Understanding</th><th>Attempts</th><th>Last Studied</th></tr></thead><tbody>${topicRows}</tbody></table>` : '<div class="empty">No topic progress recorded yet.</div>'}
         </div>
 
         <div class="section">
@@ -558,7 +608,7 @@ ADMIN_HTML = """<!DOCTYPE html>
 
         <div class="section">
           <h3>Recent Mistakes</h3>
-          ${mistakeRows ? `<table><thead><tr><th>Category</th><th>Details</th><th>Date</th></tr></thead><tbody>${mistakeRows}</tbody></table>` : '<div class="empty">No mistakes recorded yet.</div>'}
+          ${mistakeRows ? `<table><thead><tr><th>Misconception</th><th>Correction</th><th>Times</th><th>Last Seen</th></tr></thead><tbody>${mistakeRows}</tbody></table>` : '<div class="empty">No mistakes recorded yet.</div>'}
         </div>
       `;
     }
@@ -594,5 +644,5 @@ ADMIN_HTML = """<!DOCTYPE html>
 
 
 @ui_router.get("/admin", response_class=HTMLResponse)
-def admin_panel_ui() -> HTMLResponse:
+def admin_panel_ui(_: None = Depends(require_admin)) -> HTMLResponse:
     return HTMLResponse(content=ADMIN_HTML)
