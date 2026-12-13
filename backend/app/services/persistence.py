@@ -137,8 +137,71 @@ def _coerce_row_types(table: Table, row: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _id_set(conn, table_name: str, existing: set[str]) -> set[int]:
+    if table_name not in existing:
+        return set()
+    rows = conn.execute(text(f"SELECT id FROM {table_name}")).scalars().all()
+    return {int(v) for v in rows if v is not None}
+
+
+def _sanitize_user_row(
+    name: str,
+    row: dict[str, Any],
+    *,
+    student_ids: set[int],
+    topic_ids: set[int],
+    chapter_ids: set[int],
+    subject_ids: set[int],
+    session_ids: set[int],
+    assessment_ids: set[int],
+    question_ids: set[int],
+    answer_ids: set[int],
+) -> dict[str, Any] | None:
+    """Drop or null curriculum FKs that no longer exist after a textbook re-import."""
+    out = dict(row)
+    sid = out.get("student_id")
+    if sid is not None and int(sid) not in student_ids and name != "students":
+        return None
+
+    if name == "topic_progress":
+        tid = out.get("topic_id")
+        if tid is None or int(tid) not in topic_ids:
+            return None
+    if name == "conversation_messages":
+        sess = out.get("session_id")
+        if sess is None or int(sess) not in session_ids:
+            return None
+    if name == "questions":
+        aid = out.get("assessment_id")
+        if aid is None or int(aid) not in assessment_ids:
+            return None
+    if name == "student_answers":
+        qid = out.get("question_id")
+        if qid is None or int(qid) not in question_ids:
+            return None
+    if name == "evaluation_results":
+        ans = out.get("answer_id")
+        if ans is None or int(ans) not in answer_ids:
+            return None
+
+    nullable_fks = {
+        "subject_id": subject_ids,
+        "chapter_id": chapter_ids,
+        "topic_id": topic_ids,
+    }
+    if name != "topic_progress":
+        for col, valid in nullable_fks.items():
+            if col in out and out[col] is not None and int(out[col]) not in valid:
+                out[col] = None
+    else:
+        for col, valid in (("subject_id", subject_ids), ("chapter_id", chapter_ids)):
+            if col in out and out[col] is not None and int(out[col]) not in valid:
+                out[col] = None
+    return out
+
+
 def import_user_state(engine: Engine, payload: dict[str, Any]) -> int:
-    """Restore snapshot. Returns number of student rows imported."""
+    """Restore snapshot. Students are imported even if progress FKs no longer match."""
     tables_data = payload.get("tables") or {}
     if not isinstance(tables_data, dict):
         return 0
@@ -148,23 +211,70 @@ def import_user_state(engine: Engine, payload: dict[str, Any]) -> int:
     imported_students = 0
 
     with engine.begin() as conn:
-        # Clear dependent user tables first (keep curriculum).
         for name in reversed(USER_TABLES):
             if name in existing:
                 conn.execute(text(f"DELETE FROM {name}"))
+
+        student_ids: set[int] = set()
+        topic_ids = _id_set(conn, "topics", existing)
+        chapter_ids = _id_set(conn, "chapters", existing)
+        subject_ids = _id_set(conn, "subjects", existing)
+        session_ids: set[int] = set()
+        assessment_ids: set[int] = set()
+        question_ids: set[int] = set()
+        answer_ids: set[int] = set()
 
         for name in USER_TABLES:
             rows = tables_data.get(name) or []
             if name not in existing or not rows:
                 continue
             table = Table(name, meta, autoload_with=engine)
-            prepared = [_coerce_row_types(table, row) for row in rows]
-            # SQLite identity: insert with explicit PKs so FKs stay valid.
-            conn.execute(table.insert(), prepared)
+            cols = {c.name for c in table.columns}
+            prepared: list[dict[str, Any]] = []
+            for row in rows:
+                coerced = _coerce_row_types(table, {k: v for k, v in row.items() if k in cols})
+                if name == "students":
+                    prepared.append(coerced)
+                    continue
+                cleaned = _sanitize_user_row(
+                    name,
+                    coerced,
+                    student_ids=student_ids,
+                    topic_ids=topic_ids,
+                    chapter_ids=chapter_ids,
+                    subject_ids=subject_ids,
+                    session_ids=session_ids,
+                    assessment_ids=assessment_ids,
+                    question_ids=question_ids,
+                    answer_ids=answer_ids,
+                )
+                if cleaned:
+                    prepared.append(cleaned)
+            if not prepared:
+                logger.info("Skipped restoring %s (no rows matched current curriculum FKs)", name)
+                continue
+            nested = conn.begin_nested()
+            try:
+                conn.execute(table.insert(), prepared)
+                nested.commit()
+            except Exception:  # noqa: BLE001
+                nested.rollback()
+                logger.exception("Failed restoring table %s (%s rows); continuing", name, len(prepared))
+                continue
             if name == "students":
                 imported_students = len(prepared)
+                student_ids = {
+                    int(r["id"]) for r in prepared if r.get("id") is not None
+                }
+            elif name == "learning_sessions":
+                session_ids = {int(r["id"]) for r in prepared if r.get("id") is not None}
+            elif name == "assessments":
+                assessment_ids = {int(r["id"]) for r in prepared if r.get("id") is not None}
+            elif name == "questions":
+                question_ids = {int(r["id"]) for r in prepared if r.get("id") is not None}
+            elif name == "student_answers":
+                answer_ids = {int(r["id"]) for r in prepared if r.get("id") is not None}
 
-        # Reset SQLite sequences so new inserts don't collide with restored IDs.
         if engine.dialect.name == "sqlite":
             for name in USER_TABLES:
                 if name not in existing:
@@ -178,13 +288,10 @@ def import_user_state(engine: Engine, payload: dict[str, Any]) -> int:
                         {"n": name},
                     )
                     conn.execute(
-                        text(
-                            "INSERT INTO sqlite_sequence(name, seq) VALUES (:n, :s)"
-                        ),
+                        text("INSERT INTO sqlite_sequence(name, seq) VALUES (:n, :s)"),
                         {"n": name, "s": int(max_id)},
                     )
                 except Exception:  # noqa: BLE001
-                    # Some fresh DBs have no sqlite_sequence until first AUTOINCREMENT write.
                     pass
     return imported_students
 
@@ -267,7 +374,8 @@ def save_user_state(engine: Engine, *, force: bool = False) -> bool:
     with _lock:
         if not force and (now - _last_saved_at) < _min_save_interval_s:
             return False
-        if _registered_student_count(engine) <= 0:
+        local_count = _registered_student_count(engine)
+        if local_count <= 0:
             return False
         payload = export_user_state(engine)
         ok = _upload_snapshot(payload)

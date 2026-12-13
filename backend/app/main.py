@@ -51,12 +51,18 @@ async def lifespan(_: FastAPI):
     settings.backup_path
     settings.faiss_index_file
     init_db()
+    db = SessionLocal()
+    try:
+        seed_sample_curriculum(db)
+        logger.info("Database ready; sample curriculum seeded if needed")
+    finally:
+        db.close()
+    # Restore accounts after tables exist. Do this before ensure_default_student
+    # so a placeholder row cannot block Blob restore.
     restore_user_state_if_needed(engine)
     db = SessionLocal()
     try:
         ensure_default_student(db, settings.default_student_name, settings.default_language)
-        seed_sample_curriculum(db)
-        logger.info("Database ready; sample curriculum seeded if needed")
     finally:
         db.close()
     threading.Thread(target=_import_official_books_background, daemon=True, name="cdc-import").start()
