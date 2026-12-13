@@ -57,8 +57,31 @@ def test_chapter_notes_api(db_session, client):
     assert data["from_question_bank"] is True
     assert data["important_points"]
     assert data["questions"]
+    assert data["question_types"]
+    assert data["solution_workflow"]
+    assert data["solution_workflow"]["steps"]
+    assert data["point_cards"]
+    assert data["point_cards"][0]["ask_meaning"]
     assert any(q.get("answer") for q in data["questions"])
+    assert any(q.get("how_to_solve") for q in data["questions"])
     payload = build_revision_notes(db_session, chapter_id=chapter.id)
     assert "Mendel" in " ".join(payload["important_points"]) or "mendel" in " ".join(
         payload["important_points"]
     ).lower()
+
+
+def test_math_notes_include_solution_workflow(db_session, client):
+    math = db_session.query(Subject).filter(Subject.code == "MATH-SAMPLE").one()
+    chapter = Chapter(
+        subject_id=math.id,
+        number=99,
+        title_en="Sets",
+        sort_order=99,
+    )
+    db_session.add(chapter)
+    db_session.commit()
+    data = client.get(f"/api/chapters/{chapter.id}/notes").json()
+    assert data["subject_code"] == "MATH"
+    assert data["solution_workflow"]
+    assert any("formula" in s.lower() for s in data["solution_workflow"]["steps"])
+    assert data["question_types"]

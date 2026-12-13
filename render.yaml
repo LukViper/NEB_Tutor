@@ -20,7 +20,7 @@ services:
       - key: HOST
         value: 0.0.0.0
       - key: APP_VERSION
-        value: "1.0.5"
+        value: "1.0.6"
       - key: LANDING_PAGE_URL
         value: https://neb-tutor.vercel.app
       - key: DATABASE_URL

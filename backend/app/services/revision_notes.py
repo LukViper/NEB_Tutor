@@ -1,4 +1,8 @@
-"""Revision notes per chapter/topic from the Grade 10 question-bank PDF."""
+"""Revision notes per chapter/topic from the Grade 10 question-bank PDF.
+
+Notes are exam-coaching packs: marks shape, question types, how to solve,
+stepwise answer workflows (SCI / MATH / OPTMATH), and common mark losses.
+"""
 
 from __future__ import annotations
 
@@ -11,6 +15,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.models import Chapter, Topic
 from app.services.see_question_bank import (
+    SEE_PAPERS,
     _HEADING_RE,
     _SKIP_HEADINGS,
     _clean_stem,
@@ -26,7 +31,9 @@ logger = logging.getLogger(__name__)
 
 _SOURCE = "Grade 10 Question Bank (NEBians, edition 1.0 · 2082) — study aid, not an official CDC/NEB paper."
 
-_FACTS_RE = re.compile(r"(?is)\bFacts\.\s*(.+?)(?:\n(?:The |Which |Give |Write |What |Describe |Differentiate |A [A-Z])|\[\d+\]|ANSWERS|उत्तर)")
+_FACTS_RE = re.compile(
+    r"(?is)\bFacts\.\s*(.+?)(?:\n(?:The |Which |Give |Write |What |Describe |Differentiate |A [A-Z])|\[\d+\]|ANSWERS|उत्तर)"
+)
 _TOPICS_RE = re.compile(r"(?is)TOPICS COVERED\s*(.+?)(?:\n[A-Z][^\n]{12,}|\nThe |\nHow )")
 _ANSWER_SPLIT_RE = re.compile(r"(?im)^(?:ANSWERS|उत्तर)\b[^\n]*\n")
 _NUMBERED_RE = re.compile(r"(?m)^(?:\d+|[०-९]+)[\.)]\s+")
@@ -39,6 +46,258 @@ _FORMULA_RE = re.compile(
 )
 _UNITISH_TITLE = re.compile(r"s⁻|cm²|kg m|→|grade point", re.I)
 _BULLET_RE = re.compile(r"(?m)^\s*[•\-–]\s+")
+
+# --- Exam coaching playbooks -------------------------------------------------
+
+_QUESTION_TYPES: dict[str, list[dict[str, Any]]] = {
+    "SCI": [
+        {
+            "marks": 1,
+            "label": "MCQ / very short (1 mark)",
+            "could_ask": "One fact, unit, definition keyword, or choose the correct option.",
+            "how_to_solve": [
+                "Read the stem once and underline the asked quantity (unit, name, ratio, order).",
+                "Eliminate options that break a textbook fact or SI unit.",
+                "Write only the required answer — one word, symbol, or letter.",
+            ],
+            "lose_marks": ["Changing the unit without converting", "Picking two options", "Leaving MCQ blank"],
+        },
+        {
+            "marks": 2,
+            "label": "Short answer (2 marks)",
+            "could_ask": "Differentiate in two points, give reason, define + one example, state two uses.",
+            "how_to_solve": [
+                "Aim for two separate credit points (marker looks for two ticks).",
+                "Use the pattern: statement → reason / definition → example.",
+                "If asked to differentiate, write two clear contrast pairs.",
+            ],
+            "lose_marks": ["One long paragraph with only one idea", "Example without definition", "Mixing two points into one vague sentence"],
+        },
+        {
+            "marks": 4,
+            "label": "Long answer (4 marks)",
+            "could_ask": "Describe a process, path, comparison, derivation, or labeled explanation.",
+            "how_to_solve": [
+                "Open with the formula / law / definition that unlocks the answer.",
+                "Write four countable steps or four labeled parts (diagram + three points also works).",
+                "End with the final statement, unit, or conclusion the question asks for.",
+            ],
+            "lose_marks": [
+                "Skipping the formula or diagram when the question implies it",
+                "Correct idea with no steps (marker cannot award 4)",
+                "Missing SI unit or final boxed answer",
+            ],
+        },
+    ],
+    "MATH": [
+        {
+            "marks": 1,
+            "label": "Recall / substitution (≈1 mark)",
+            "could_ask": "Write a formula, find a simple value, or fill one blank in a multi-part item.",
+            "how_to_solve": [
+                "Write the exact formula from the chapter first.",
+                "Substitute numbers carefully; keep brackets.",
+                "State the answer with unit if the quantity has one.",
+            ],
+            "lose_marks": ["Formula missing even if arithmetic is right", "Wrong unit", "Arithmetic slip in substitution"],
+        },
+        {
+            "marks": 3,
+            "label": "Method / working (≈3 marks)",
+            "could_ask": "Full working for arithmetic, algebra, mensuration, or a short geometry step.",
+            "how_to_solve": [
+                "Step 1: formula / given data.",
+                "Step 2: substitution with units.",
+                "Step 3: simplify and state the final answer clearly.",
+            ],
+            "lose_marks": [
+                "Jumping to the final number with no working",
+                "Mixing rate periods (half-yearly / yearly) in compound interest",
+                "Leaving answer without unit (Rs, cm², …)",
+            ],
+        },
+        {
+            "marks": 4,
+            "label": "Higher-ability / multi-step (≈4 marks)",
+            "could_ask": "Linked parts, proof + numerical, construction, or a longer word problem.",
+            "how_to_solve": [
+                "List what is given and what is asked.",
+                "Choose the formula / theorem; show each transformation on its own line.",
+                "Check reasonableness (sign, size, unit) before finishing.",
+            ],
+            "lose_marks": [
+                "Dropping a proof reason or construction step",
+                "Using an unlabelled figure",
+                "Stopping after finding an intermediate value",
+            ],
+        },
+    ],
+    "OPTMATH": [
+        {
+            "marks": 1,
+            "label": "Recall (1 mark)",
+            "could_ask": "Definition, formula, or a one-line evaluation.",
+            "how_to_solve": ["Write the definition/formula exactly", "Substitute once", "Box the value"],
+            "lose_marks": ["Incomplete definition", "Sign error"],
+        },
+        {
+            "marks": 2,
+            "label": "Short method (2 marks)",
+            "could_ask": "Short derivation step, evaluate, or two-line working.",
+            "how_to_solve": ["State the rule", "Apply it in one clean working block"],
+            "lose_marks": ["Missing intermediate line the marker needs"],
+        },
+        {
+            "marks": 3,
+            "label": "Full method (3 marks)",
+            "could_ask": "Standard OPTMATH method question (vector, matrix, trig graph, etc.).",
+            "how_to_solve": [
+                "Write the governing formula / identity.",
+                "Show ordered algebra (do not skip rows).",
+                "Conclude with the required form (exact value preferred).",
+            ],
+            "lose_marks": ["Calculator-only answer when exact form is expected", "Wrong quadrant / sign in trig"],
+        },
+        {
+            "marks": 4,
+            "label": "Long / proof (4 marks)",
+            "could_ask": "Proof, two-triangle problem, or linked long item.",
+            "how_to_solve": [
+                "State what to prove / find.",
+                "Use named theorems with reasons.",
+                "Finish with ∴ and the proved statement.",
+            ],
+            "lose_marks": ["Proof without reasons", "Diagram without marks used in the proof"],
+        },
+    ],
+    "SOC": [
+        {
+            "marks": 1,
+            "label": "Very short (1 mark)",
+            "could_ask": "One fact, year, name, or definition keyword.",
+            "how_to_solve": ["Answer in one precise sentence or term"],
+            "lose_marks": ["Extra irrelevant sentences that confuse the point"],
+        },
+        {
+            "marks": 5,
+            "label": "Short (5 marks)",
+            "could_ask": "Explain with about five clear points.",
+            "how_to_solve": ["Number 1–5 points", "One idea per point", "Add a short example where useful"],
+            "lose_marks": ["Fewer than four solid points", "Repeating the same idea"],
+        },
+        {
+            "marks": 8,
+            "label": "Long (8 marks)",
+            "could_ask": "Structured essay: meaning, causes, effects, measures.",
+            "how_to_solve": [
+                "Use headings: introduction → body points → conclusion.",
+                "Keep Nepal-context examples when the unit is about Nepal.",
+            ],
+            "lose_marks": ["No structure", "Only listing without explanation"],
+        },
+    ],
+    "COMP": [
+        {
+            "marks": 1,
+            "label": "MCQ (1 mark)",
+            "could_ask": "Term, output of a short code, or networking fact.",
+            "how_to_solve": ["Trace code line by line if it is a program MCQ"],
+            "lose_marks": ["Guessing output without tracing"],
+        },
+        {
+            "marks": 2,
+            "label": "Short (2 marks)",
+            "could_ask": "Two differences, definition + example, name two tools.",
+            "how_to_solve": ["Two separate points or a clean table of differences"],
+            "lose_marks": ["One long vague paragraph"],
+        },
+        {
+            "marks": 4,
+            "label": "Long (4 marks)",
+            "could_ask": "Program, SQL, scenario with four required elements.",
+            "how_to_solve": [
+                "List the four things the question asks for.",
+                "For code: write working syntax and a short comment of purpose.",
+            ],
+            "lose_marks": ["Pseudo-code when real syntax was asked", "Missing one of the four parts"],
+        },
+    ],
+}
+
+_SOLUTION_WORKFLOWS: dict[str, dict[str, Any]] = {
+    "SCI": {
+        "title": "Science answer workflow (write like the marker pays)",
+        "steps": [
+            "Underline the command word: define / give reason / differentiate / describe / calculate.",
+            "For calculation: formula → substitution with units → arithmetic → final answer + SI unit.",
+            "For 2-mark reason: cause in one sentence, effect/result in the next.",
+            "For 4-mark process: number four steps or label a diagram with four credit points.",
+            "Re-read the question and tick that every asked part is answered.",
+        ],
+        "lose_marks": [
+            "Correct science with no structure (hard to award full marks)",
+            "Missing diagram/labels when the stem says draw / show / path",
+            "Wrong or missing unit (Pa, J, °C, N, …)",
+            "One mixed paragraph for a differentiate question",
+        ],
+    },
+    "MATH": {
+        "title": "Mathematics solution workflow",
+        "steps": [
+            "Write Given / To find (short).",
+            "Write the formula or theorem on its own line.",
+            "Substitute numbers; keep one operation per line.",
+            "Simplify; box the final answer with unit (Rs, cm, cm², …).",
+            "Quick check: does the size of the answer make sense?",
+        ],
+        "lose_marks": [
+            "Final answer only — method marks gone",
+            "Formula never written",
+            "Unit missing on money, area, volume, interest",
+            "Wrong n or r in compound interest / population / depreciation",
+            "Venn regions not labelled when the question needs a diagram",
+        ],
+    },
+    "OPTMATH": {
+        "title": "Optional Mathematics solution workflow",
+        "steps": [
+            "Name the tool (identity, matrix rule, vector formula, continuity test, …).",
+            "Apply the tool with every intermediate line shown.",
+            "State restrictions (domain, determinant ≠ 0, continuity at a point).",
+            "Conclude with the exact required form (exact value > rounded decimal unless asked).",
+        ],
+        "lose_marks": [
+            "Skipping algebra rows the marker expects",
+            "Sign / quadrant mistakes in trigonometry",
+            "Proof without citing the reason for each step",
+            "Using a calculator result when an exact surd/fraction is expected",
+        ],
+    },
+}
+
+_DEFAULT_TYPES = [
+    {
+        "marks": 1,
+        "label": "1-mark recall",
+        "could_ask": "A short fact or definition.",
+        "how_to_solve": ["Answer in one clear sentence or term"],
+        "lose_marks": ["Vague wording"],
+    },
+    {
+        "marks": 2,
+        "label": "2-mark short",
+        "could_ask": "Two points or definition + example.",
+        "how_to_solve": ["Write two numbered points"],
+        "lose_marks": ["Only one point"],
+    },
+    {
+        "marks": 4,
+        "label": "4-mark long",
+        "could_ask": "Structured long answer.",
+        "how_to_solve": ["Four credit steps or a short structured paragraph"],
+        "lose_marks": ["No structure"],
+    },
+]
 
 
 def _ok_heading(title: str) -> bool:
@@ -251,7 +510,6 @@ def _merge_blocks(blocks: list[dict[str, Any]]) -> dict[str, Any]:
                 if first and first[0].lower() not in seen_p and len(points) < 14:
                     seen_p.add(first[0].lower())
                     points.append(first[0])
-    # Prefer written answers later in the list after MCQ
     qa.sort(key=lambda x: (0 if x["marks"] <= 1 else 1, -x["marks"]))
     uniq_f: list[str] = []
     seen_f: set[str] = set()
@@ -311,6 +569,77 @@ def _textbook_extras(db: Session, chapter: Chapter, topic: Topic | None) -> tupl
     return points, formulas
 
 
+def _closest_type(code: str, marks: float) -> dict[str, Any]:
+    types = _QUESTION_TYPES.get(code) or _DEFAULT_TYPES
+    return min(types, key=lambda t: abs(float(t["marks"]) - float(marks)))
+
+
+def _enrich_qa(code: str, items: list[dict[str, Any]], chapter_title: str) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for item in items:
+        marks = float(item.get("marks") or 1)
+        tip = _closest_type(code, marks)
+        steps = list(tip.get("how_to_solve") or [])
+        answer = (item.get("answer") or "").strip()
+        if answer and marks >= 2:
+            steps = steps + [f"Model answer cue: {answer[:220]}{'…' if len(answer) > 220 else ''}"]
+        ask_prompt = (
+            f"In {chapter_title}, this is a {int(marks) if marks == int(marks) else marks}-mark SEE-style question:\n"
+            f"{item.get('question')}\n"
+            "Explain what the question is asking, then show how to write a full-mark answer step by step."
+        )
+        out.append(
+            {
+                **item,
+                "type_label": tip.get("label"),
+                "how_to_solve": steps,
+                "lose_marks": list(tip.get("lose_marks") or [])[:4],
+                "ask_tutor_prompt": ask_prompt,
+            }
+        )
+    return out
+
+
+def _question_types_for(code: str) -> list[dict[str, Any]]:
+    types = _QUESTION_TYPES.get(code) or _DEFAULT_TYPES
+    return [
+        {
+            "marks": t["marks"],
+            "label": t["label"],
+            "could_ask": t["could_ask"],
+            "how_to_solve": list(t["how_to_solve"]),
+            "lose_marks": list(t.get("lose_marks") or []),
+        }
+        for t in types
+    ]
+
+
+def _workflow_for(code: str) -> dict[str, Any] | None:
+    flow = _SOLUTION_WORKFLOWS.get(code)
+    if not flow:
+        return None
+    return {
+        "title": flow["title"],
+        "steps": list(flow["steps"]),
+        "lose_marks": list(flow["lose_marks"]),
+    }
+
+
+def _points_with_prompts(points: list[str], chapter_title: str) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    for p in points:
+        out.append(
+            {
+                "text": p,
+                "ask_meaning": f"In the chapter {chapter_title}, what does this point mean in simple Grade 10 language?\n\n{p}",
+                "ask_how_to_write": (
+                    f"In {chapter_title}, how should I write this idea in an SEE answer to get full marks?\n\n{p}"
+                ),
+            }
+        )
+    return out
+
+
 def build_revision_notes(
     db: Session,
     *,
@@ -343,6 +672,7 @@ def build_revision_notes(
         raise ValueError("chapter_id or topic_id is required")
 
     subject = chapter.subject
+    code = paper_code(subject.code)
     extra = [chapter.title_ne or "", topic.title_en if topic else "", topic.title_ne if topic else ""]
     extra = [t for t in extra if t]
     blocks = match_revision_blocks(chapter.title_en, topic.title_en if topic else None, extra_titles=extra)
@@ -366,15 +696,22 @@ def build_revision_notes(
             topics.append(topic.title_en)
 
     weight = topic_weight(subject.code, chapter.title_en)
+    paper = SEE_PAPERS.get(code, SEE_PAPERS["GENERIC"])
     exam_bits = [grid_summary(subject.code, chapter.title_en)]
-    if weight and weight.get("marks"):
+    topic_marks = weight.get("marks") if weight else None
+    if topic_marks:
         exam_bits.append(
-            f"On the SEE paper this area is about {weight['marks']} of {weight['paper_total']} marks ({weight['shape']})."
+            f"This topic/area carries about {topic_marks} of {weight['paper_total']} marks on the written paper ({weight['shape']})."
         )
+
+    questions = _enrich_qa(code, merged["qa"][:14], chapter.title_en)
+    workflow = _workflow_for(code)
+    q_types = _question_types_for(code)
 
     from_bank = bool(blocks)
     return {
-        "subject_code": paper_code(subject.code),
+        "subject_id": subject.id,
+        "subject_code": code,
         "subject_name": subject.name_en,
         "chapter_id": chapter.id,
         "chapter_number": chapter.number,
@@ -384,16 +721,28 @@ def build_revision_notes(
         "source": _SOURCE,
         "from_question_bank": from_bank,
         "exam_shape": "\n".join(exam_bits),
+        "topic_marks": topic_marks,
+        "paper_total": paper.get("external_marks"),
         "important_topics": topics[:12] or [chapter.title_en],
         "important_points": points[:12],
+        "point_cards": _points_with_prompts(points[:12], chapter.title_en),
         "formulas": formulas[:12],
-        "questions": merged["qa"][:14],
+        "question_types": q_types,
+        "solution_workflow": workflow,
+        "questions": questions,
+        "tutor_hints": {
+            "ask_topic": f"Teach me the important SEE points for {chapter.title_en} and how marks are awarded.",
+            "ask_workflow": (
+                f"Show me the step-by-step way to write full-mark answers for {chapter.title_en} "
+                f"in {subject.name_en}, and where students usually lose marks."
+            ),
+        },
         "empty_reason": None
-        if (points or formulas or merged["qa"])
+        if (points or formulas or questions or workflow)
         else (
             "This subject is not covered in the Grade 10 question-bank PDF. "
             "Use Tutor and Practice with the CDC textbook for now."
-            if paper_code(subject.code) in {"ECON", "ACCOUNT"}
+            if code in {"ECON", "ACCOUNT"}
             else "No matching revision pack yet for this topic."
         ),
     }

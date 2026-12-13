@@ -15,6 +15,7 @@ class TutorScreen extends StatefulWidget {
     this.chapterId,
     this.topicId,
     this.topicTitle,
+    this.initialPrompt,
     this.embedded = false,
   });
 
@@ -22,6 +23,8 @@ class TutorScreen extends StatefulWidget {
   final int? chapterId;
   final int? topicId;
   final String? topicTitle;
+  /// When set, the tutor screen sends this as the student's first message.
+  final String? initialPrompt;
   final bool embedded;
 
   @override
@@ -59,16 +62,19 @@ class _TutorScreenState extends State<TutorScreen> {
         _loadHistory(_sessionId!);
       }
     }
+    final seed = widget.initialPrompt?.trim();
     if (widget.topicTitle != null) {
       _sessionTitle = widget.topicTitle;
-      _messages.add(
-        _ChatBubble(
-          role: 'tutor',
-          text:
-              "I'm your mentor for ${widget.topicTitle}.\n"
-              'Ask me anything — definitions, examples, formulas, exam tips. I\'ll explain clearly.',
-        ),
-      );
+      if (seed == null || seed.isEmpty) {
+        _messages.add(
+          _ChatBubble(
+            role: 'tutor',
+            text:
+                "I'm your mentor for ${widget.topicTitle}.\n"
+                'Ask me anything — definitions, examples, formulas, exam tips. I\'ll explain clearly.',
+          ),
+        );
+      }
     } else if (_subjectId == null) {
       _messages.add(
         _ChatBubble(
@@ -78,6 +84,13 @@ class _TutorScreenState extends State<TutorScreen> {
               'so I can teach with your textbook open.',
         ),
       );
+    }
+    if (seed != null && seed.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _controller.text = seed;
+        _send();
+      });
     }
   }
 

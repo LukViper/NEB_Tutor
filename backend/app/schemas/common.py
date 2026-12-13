@@ -56,9 +56,34 @@ class RevisionQA(BaseModel):
     answer: str = ""
     marks: float = 1.0
     kind: str = "written"
+    type_label: str | None = None
+    how_to_solve: list[str] = Field(default_factory=list)
+    lose_marks: list[str] = Field(default_factory=list)
+    ask_tutor_prompt: str | None = None
+
+
+class RevisionPointCard(BaseModel):
+    text: str
+    ask_meaning: str
+    ask_how_to_write: str
+
+
+class RevisionQuestionType(BaseModel):
+    marks: float
+    label: str
+    could_ask: str
+    how_to_solve: list[str] = Field(default_factory=list)
+    lose_marks: list[str] = Field(default_factory=list)
+
+
+class RevisionWorkflow(BaseModel):
+    title: str
+    steps: list[str] = Field(default_factory=list)
+    lose_marks: list[str] = Field(default_factory=list)
 
 
 class RevisionNotesOut(BaseModel):
+    subject_id: int | None = None
     subject_code: str
     subject_name: str
     chapter_id: int
@@ -69,10 +94,16 @@ class RevisionNotesOut(BaseModel):
     source: str
     from_question_bank: bool = False
     exam_shape: str = ""
+    topic_marks: float | None = None
+    paper_total: float | None = None
     important_topics: list[str] = Field(default_factory=list)
     important_points: list[str] = Field(default_factory=list)
+    point_cards: list[RevisionPointCard] = Field(default_factory=list)
     formulas: list[str] = Field(default_factory=list)
+    question_types: list[RevisionQuestionType] = Field(default_factory=list)
+    solution_workflow: RevisionWorkflow | None = None
     questions: list[RevisionQA] = Field(default_factory=list)
+    tutor_hints: dict[str, str] = Field(default_factory=dict)
     empty_reason: str | None = None
 
 

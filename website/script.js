@@ -5,9 +5,9 @@
   const versionLabel = document.getElementById("app-version");
 
   const fallbackDownload =
-    "https://github.com/LukViper/NEB_Tutor/releases/download/v1.0.5/NEB_Tutor_1.0.5.apk";
+    "https://github.com/LukViper/NEB_Tutor/releases/download/v1.0.6/NEB_Tutor_1.0.6.apk";
 
-  let appVersion = "1.0.5";
+  let appVersion = "1.0.6";
 
   function setDownload(version, href) {
     const file = `NEB_Tutor_${version}.apk`;

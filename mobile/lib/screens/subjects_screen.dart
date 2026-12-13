@@ -154,6 +154,7 @@ class _ChapterTile extends StatelessWidget {
                 Navigator.of(context).push(
                   MaterialPageRoute(
                     builder: (_) => NotesScreen(
+                      subjectId: subject['id'] as int,
                       chapterId: chapter['id'] as int,
                       topicId: firstTopic?['id'] as int?,
                       title: 'Ch ${chapter['number']}: ${chapter['title_en']}',
@@ -200,6 +201,7 @@ class _ChapterTile extends StatelessWidget {
                   Navigator.of(context).push(
                     MaterialPageRoute(
                       builder: (_) => NotesScreen(
+                        subjectId: subject['id'] as int,
                         chapterId: chapter['id'] as int,
                         topicId: t['id'] as int,
                         title: t['title_en']?.toString(),

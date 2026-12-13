@@ -1,7 +1,7 @@
 {
   "name": "NEB Tutor",
-  "version": "1.0.5",
-  "build": 6,
+  "version": "1.0.6",
+  "build": 7,
   "released": "2026-12-14",
-  "notes": "Revision notes on each topic: key points, formulas, and question-bank Q&A."
+  "notes": "Richer revision notes: marks, how to solve, workflows, and Ask tutor."
 }
