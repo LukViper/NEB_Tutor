@@ -6,18 +6,23 @@ from app.services.subject_language import (
 
 def test_english_subject_forces_english():
     assert teaching_language_for_subject_code("ENG") == "en"
-    assert teaching_language_for_subject_code("COMP") == "en"
     assert resolve_teaching_language(subject_code="ENG", user_language="ne") == "en"
-    assert resolve_teaching_language(subject_code="COMP", user_language="ne") == "en"
 
 
 def test_nepali_and_social_force_nepali():
     assert teaching_language_for_subject_code("NEP") == "ne"
     assert teaching_language_for_subject_code("SOC") == "ne"
-    assert teaching_language_for_subject_code("ECON") == "ne"
     assert resolve_teaching_language(subject_code="NEP", user_language="en") == "ne"
     assert resolve_teaching_language(subject_code="SOC", user_language="en") == "ne"
-    assert resolve_teaching_language(subject_code="ECON", user_language="en") == "ne"
+
+
+def test_computer_and_economics_follow_selected_language():
+    assert teaching_language_for_subject_code("COMP") is None
+    assert teaching_language_for_subject_code("ECON") is None
+    assert resolve_teaching_language(subject_code="COMP", user_language="en") == "en"
+    assert resolve_teaching_language(subject_code="COMP", user_language="ne") == "ne"
+    assert resolve_teaching_language(subject_code="ECON", user_language="en") == "en"
+    assert resolve_teaching_language(subject_code="ECON", user_language="ne") == "ne"
 
 
 def test_explicit_english_request_overrides_econ_lock():

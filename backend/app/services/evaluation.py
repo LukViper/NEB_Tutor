@@ -14,6 +14,7 @@ from app.models import (
     EvaluationResult,
     MistakeRecord,
     Question,
+    Student,
     StudentAnswer,
     Topic,
     TopicProgress,
@@ -170,9 +171,10 @@ async def evaluate_answer(
     from app.models import Subject
 
     subject = db.get(Subject, assessment.subject_id) if assessment and assessment.subject_id else None
+    student = db.get(Student, student_id)
     eval_language = resolve_teaching_language(
         subject_code=subject.code if subject else None,
-        user_language="en",
+        user_language=student.preferred_language if student else "en",
     )
     ne_eval = eval_language == "ne"
 
@@ -722,9 +724,10 @@ async def create_assessment(
     subject = db.get(Subject, resolved_subject_id) if resolved_subject_id else None
     chapter_title = (chapter.title_en if chapter else None) or (topic.title_en if topic else "Chapter practice")
     subject_name = subject.name_en if subject else None
+    student = db.get(Student, student_id)
     practice_language = resolve_teaching_language(
         subject_code=subject.code if subject else None,
-        user_language="en",
+        user_language=student.preferred_language if student else "en",
     )
 
     clean_title = re.sub(r"\s*[—\-]\s*Overview\s*$", "", chapter_title, flags=re.I).strip()

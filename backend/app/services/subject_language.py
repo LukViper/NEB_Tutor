@@ -36,9 +36,9 @@ def teaching_language_for_subject_code(subject_code: str | None) -> str | None:
     code = (subject_code or "").strip().upper()
     if not code:
         return None
-    if code.startswith("ENG") or code.startswith("COMP"):
+    if code.startswith("ENG"):
         return "en"
-    if code.startswith("NEP") or code.startswith("SOC") or code.startswith("ECON"):
+    if code.startswith("NEP") or code.startswith("SOC"):
         return "ne"
     return None
 
