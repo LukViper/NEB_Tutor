@@ -4,7 +4,7 @@ class AppConfig {
   /// Physical device: set to your laptop LAN IP.
   static const String apiBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'http://10.0.2.2:8000',
+    defaultValue: 'https://neb-tutor-api.onrender.com',
   );
 
   static const String appName = 'NEB Tutor';

@@ -23,10 +23,12 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      final info = await loadAppUpdate(context);
-      if (mounted && info != null && info.available) setState(() => _update = info);
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkUpdate());
+  }
+
+  Future<void> _checkUpdate() async {
+    final info = await loadAppUpdate(context);
+    if (mounted) setState(() => _update = info);
   }
 
   @override
@@ -40,7 +42,10 @@ class _HomeScreenState extends State<HomeScreen> {
     }
 
     return RefreshIndicator(
-      onRefresh: state.refreshAll,
+      onRefresh: () async {
+        await state.refreshAll();
+        await _checkUpdate();
+      },
       child: ListView(
         padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
         children: [
@@ -56,9 +61,28 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
           ),
           const SizedBox(height: 16),
-          if (_update != null) ...[
+          if (_update != null && _update!.available) ...[
             UpdateAvailableBanner(info: _update!),
             const SizedBox(height: 16),
+          ] else ...[
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () async {
+                  await _checkUpdate();
+                  final info = _update;
+                  if (!context.mounted) return;
+                  if (info != null && info.available) {
+                    await showAppUpdateDialog(context, info);
+                  } else {
+                    await openLandingPage(info?.landingUrl ?? 'https://neb-tutor.vercel.app/#download');
+                  }
+                },
+                icon: const Icon(Icons.system_update_alt, size: 18),
+                label: const Text('Check for app update'),
+              ),
+            ),
+            const SizedBox(height: 8),
           ],
           _AiBanner(connected: dash?['ai_connected'] == true, model: dash?['ai_model'] as String?),
           const SizedBox(height: 16),

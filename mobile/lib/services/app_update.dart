@@ -51,51 +51,67 @@ Future<String> installedAppVersion() async {
   return '1.0.5';
 }
 
+Future<AppUpdateInfo?> _fromApi(String base, String current) async {
+  final resp = await http.get(Uri.parse('$base/api/app-update')).timeout(const Duration(seconds: 20));
+  if (resp.statusCode != 200) return null;
+  final data = jsonDecode(resp.body);
+  if (data is! Map) return null;
+  final latest = data['latest_version']?.toString().trim();
+  if (latest == null || latest.isEmpty) return null;
+  return AppUpdateInfo(
+    currentVersion: current,
+    latestVersion: latest,
+    landingUrl: data['landing_url']?.toString() ?? AppConfig.landingPageUrl,
+    notes: data['notes']?.toString(),
+  );
+}
+
+Future<AppUpdateInfo?> _fromLanding(String current) async {
+  final landing = Uri.parse(AppConfig.landingPageUrl);
+  final versionUri = landing.replace(path: '/version.json', fragment: '');
+  final resp = await http.get(versionUri).timeout(const Duration(seconds: 12));
+  if (resp.statusCode != 200) return null;
+  final data = jsonDecode(resp.body);
+  if (data is! Map || data['version'] == null) return null;
+  return AppUpdateInfo(
+    currentVersion: current,
+    latestVersion: data['version'].toString(),
+    landingUrl: AppConfig.landingPageUrl,
+    notes: data['notes']?.toString(),
+  );
+}
+
+AppUpdateInfo _newest(AppUpdateInfo a, AppUpdateInfo b) {
+  return isNewer(b.latestVersion, a.latestVersion) ? b : a;
+}
+
 Future<AppUpdateInfo?> fetchAppUpdate({String? apiBase}) async {
   final current = await installedAppVersion();
   final bases = <String>[
     if (apiBase != null && apiBase.trim().isNotEmpty) apiBase.trim().replaceAll(RegExp(r'/$'), ''),
     AppConfig.apiBaseUrl.replaceAll(RegExp(r'/$'), ''),
+    'https://neb-tutor-api.onrender.com',
   ];
 
-  for (final base in bases.toSet()) {
+  final futures = <Future<AppUpdateInfo?>>[
+    _fromLanding(current),
+    ...{for (final b in bases) b}.map((base) => _fromApi(base, current).catchError((_) => null)),
+  ];
+
+  AppUpdateInfo? best;
+  for (final future in futures) {
     try {
-      final resp = await http.get(Uri.parse('$base/api/app-update')).timeout(const Duration(seconds: 12));
-      if (resp.statusCode != 200) continue;
-      final data = jsonDecode(resp.body);
-      if (data is! Map) continue;
-      final latest = data['latest_version']?.toString().trim();
-      if (latest == null || latest.isEmpty) continue;
-      return AppUpdateInfo(
-        currentVersion: current,
-        latestVersion: latest,
-        landingUrl: data['landing_url']?.toString() ?? AppConfig.landingPageUrl,
-        notes: data['notes']?.toString(),
-      );
+      final info = await future;
+      if (info == null) continue;
+      best = best == null ? info : _newest(best, info);
     } catch (_) {}
   }
-
-  try {
-    final landing = Uri.parse(AppConfig.landingPageUrl);
-    final versionUri = landing.replace(path: '/version.json', fragment: '');
-    final resp = await http.get(versionUri).timeout(const Duration(seconds: 12));
-    if (resp.statusCode == 200) {
-      final data = jsonDecode(resp.body);
-      if (data is Map && data['version'] != null) {
-        return AppUpdateInfo(
-          currentVersion: current,
-          latestVersion: data['version'].toString(),
-          landingUrl: AppConfig.landingPageUrl,
-          notes: data['notes']?.toString(),
-        );
-      }
-    }
-  } catch (_) {}
-  return AppUpdateInfo(
-    currentVersion: current,
-    latestVersion: current,
-    landingUrl: AppConfig.landingPageUrl,
-  );
+  return best ??
+      AppUpdateInfo(
+        currentVersion: current,
+        latestVersion: current,
+        landingUrl: AppConfig.landingPageUrl,
+      );
 }
 
 Future<bool> wasUpdateDismissed(String latestVersion) async {
