@@ -211,12 +211,13 @@ class MessageOut(ORMModel):
 
 
 class AssessmentConfig(BaseModel):
-    easy: int = 1
+    easy: int = 2
     medium: int = 2
-    hard: int = 3
+    hard: int = 1
     marks_easy: float = 1.0
     marks_medium: float = 2.0
     marks_hard: float = 4.0
+    use_see_grid: bool = True
 
 
 class AssessmentCreate(BaseModel):

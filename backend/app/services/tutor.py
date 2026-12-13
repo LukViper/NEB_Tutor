@@ -598,9 +598,24 @@ async def handle_tutor_message(
             "Marks guidance is estimated practice only."
         ),
         TeachingPhase.PRACTICE.value: (
-            "Pose ONE practice question on this topic, then wait for their answer."
+            "Pose ONE SEE-style practice question, then wait. "
+            "Use the mark value from SEE_PRACTICE. Same skill as a template, new numbers/example. "
+            "Do not copy a printed question. Do not repeat a question from RECENT_DIALOGUE."
         ),
     }.get(phase, "Answer the student clearly as a Grade 10 mentor.")
+
+    see_practice_block = ""
+    if phase == TeachingPhase.PRACTICE.value:
+        from app.services.see_question_bank import grid_summary, match_templates, templates_for_prompt
+
+        subject_code = _subject_code(db, subject_id)
+        templates = match_templates(chapter_name or "", topic_name)
+        see_practice_block = (
+            "SEE_PRACTICE (question-bank grid — not a copied paper):\n"
+            f"{grid_summary(subject_code, chapter_name or topic_name or '')}\n"
+            "TEMPLATES (do not copy; write a new similar item):\n"
+            f"{templates_for_prompt(templates) or '(use SEE mark types for this subject)'}\n"
+        )
 
     scope_line = f"ASSIGNED_SUBJECT: {subject_name or subject_id or 'Grade 10'}"
     if chapter_name:
@@ -621,6 +636,7 @@ async def handle_tutor_message(
 {scope_line}
 TEACHING_PHASE: {phase}
 {phase_instruction}
+{see_practice_block}
 
 OUTPUT_LANGUAGE_RULE: {lang_rule}
 

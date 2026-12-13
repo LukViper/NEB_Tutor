@@ -56,6 +56,11 @@
     "economics": {
       "primary": "NEB_G10_Economics_2082.pdf",
       "source": "CDC giwmscdnone"
+    },
+    "see_question_bank": {
+      "primary": "NEB_G10_Question_Bank_Practice_Solutions_2082.pdf",
+      "source": "NEBians Class 10 Question Bank Practice with Solutions (2082)",
+      "in_app": false
     }
   },
   "files": {
@@ -126,6 +131,10 @@
     "NEB_G10_Economics_2082.pdf": {
       "bytes": 3150977,
       "mb": 3.0
+    },
+    "NEB_G10_Question_Bank_Practice_Solutions_2082.pdf": {
+      "bytes": 9095197,
+      "mb": 8.7
     }
   }
 }

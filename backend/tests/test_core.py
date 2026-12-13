@@ -96,11 +96,12 @@ def test_answer_evaluation(db_session):
     student = db_session.query(Student).first()
     topic = db_session.query(Topic).filter(Topic.slug == "photosynthesis-sample").one()
     assessment = asyncio.run(create_assessment(db_session, student_id=student.id, topic_id=topic.id))
-    assert assessment.total_questions == 6
+    assert assessment.total_questions == 5
     difficulties = [q.difficulty for q in assessment.questions]
-    assert difficulties.count("easy") == 1
+    assert difficulties.count("easy") == 2
     assert difficulties.count("medium") == 2
-    assert difficulties.count("hard") == 3
+    assert difficulties.count("hard") == 1
+    assert [q.max_marks for q in sorted(assessment.questions, key=lambda q: q.sort_order)] == [1, 1, 2, 2, 4]
 
     question = sorted(assessment.questions, key=lambda q: q.sort_order)[0]
     result = asyncio.run(

@@ -36,6 +36,14 @@ from app.services.rag import (
     retrieve_passages,
     to_source_refs,
 )
+from app.services.see_question_bank import (
+    grid_summary,
+    is_repeat,
+    match_templates,
+    practice_config_for,
+    templates_for_prompt,
+    vary_template,
+)
 from app.services.subject_language import resolve_teaching_language
 
 logger = logging.getLogger(__name__)
@@ -407,6 +415,52 @@ def _snippet_prompt(content: str, max_len: int = 140) -> str:
     return text[: max_len - 1].rstrip() + "…"
 
 
+def _recent_practice_prompts(
+    db: Session,
+    *,
+    student_id: int,
+    chapter_id: int | None,
+    topic_id: int | None,
+    limit: int = 40,
+) -> list[str]:
+    q = (
+        db.query(Question.prompt)
+        .join(Assessment, Question.assessment_id == Assessment.id)
+        .filter(Assessment.student_id == student_id)
+    )
+    if chapter_id:
+        q = q.filter(Assessment.chapter_id == chapter_id)
+    elif topic_id:
+        q = q.filter(Assessment.topic_id == topic_id)
+    rows = q.order_by(Question.id.desc()).limit(limit).all()
+    return [r[0] for r in rows if r[0]]
+
+
+def _bank_from_templates(
+    chapter_title: str,
+    templates: list[dict],
+    *,
+    language: str = "en",
+    avoided: list[str] | None = None,
+) -> dict[str, list[tuple[str, float, list[str]]]]:
+    avoided = avoided or []
+    buckets: dict[str, list[tuple[str, float, list[str]]]] = {"easy": [], "medium": [], "hard": []}
+    for i, item in enumerate(templates):
+        stem = vary_template(item["stem"], salt=i + len(avoided))
+        if is_repeat(stem, avoided):
+            stem = vary_template(item["stem"], salt=i + 7 + len(avoided))
+        diff = item.get("difficulty") or "medium"
+        if diff not in buckets:
+            diff = "medium"
+        buckets[diff].append((stem, float(item["marks"]), [chapter_title]))
+    if language == "ne":
+        for diff, rows in buckets.items():
+            buckets[diff] = [
+                (f"{prompt} पाठ्यपुस्तकअनुसार उत्तर लेख्नुहोस्।", marks, pts) for prompt, marks, pts in rows
+            ]
+    return buckets
+
+
 def _fallback_bank_from_passages(
     chapter_title: str,
     passages: list[dict],
@@ -558,11 +612,13 @@ async def _llm_chapter_questions(
     passages: list[dict],
     config: AssessmentConfig,
     language: str = "en",
+    templates: list[dict] | None = None,
+    avoided_prompts: list[str] | None = None,
 ) -> list[dict] | None:
-    """Ask the model for SEE-style questions answerable only from chapter CONTEXT."""
-    if not passages:
+    """SEE-grid questions: same templates as the bank, new numbers/examples, no repeats."""
+    if not passages and not templates:
         return None
-    context = build_context_block(passages[:10])
+    context = build_context_block(passages[:10]) if passages else "(no textbook excerpt — still follow SEE templates)"
     need = [
         ("easy", config.easy, config.marks_easy),
         ("medium", config.medium, config.marks_medium),
@@ -581,23 +637,40 @@ async def _llm_chapter_questions(
             "Write every question prompt and every expected_point entirely in English.\n"
             "If CONTEXT is Nepali, translate ideas into English questions — do not write full questions in Nepali."
         )
-    prompt = f"""Create SEE Grade 10 practice questions STRICTLY from this textbook chapter.
+    grid = grid_summary(subject_code, chapter_title)
+    template_block = templates_for_prompt(templates or [])
+    if not template_block:
+        template_block = "(no printed templates for this heading — still use the SEE mark types above)"
+    avoided = [p for p in (avoided_prompts or []) if p][:20]
+    avoided_block = "\n".join(f"- {p}" for p in avoided) or "(none yet)"
+    prompt = f"""Create SEE Grade 10 practice questions for this chapter.
 
 SUBJECT: {subject_name or 'Grade 10'}
 CHAPTER: {chapter_title}
 NEEDED: {spec}
 
+SEE PAPER GRID AND TOPIC WEIGHT:
+{grid}
+
 {lang_block}
+
+PRINTED QUESTION-BANK TEMPLATES (skill + mark only — do NOT copy wording, names, or numbers):
+{template_block}
+
+ALREADY ASKED THIS STUDENT (do not repeat or lightly rephrase):
+{avoided_block}
 
 CONTEXT (textbook excerpts):
 {context}
 
 Rules:
-- Every question must be answerable only from CONTEXT.
-- Do NOT ask vague meta questions like "Why is X — Overview important?" or "Explain X — Overview".
-- Ask concrete textbook questions (define, state, explain process, formula, example, distinguish).
-- Cover different pages/ideas from CONTEXT.
-- expected_points must be short answer keys grounded in CONTEXT.
+- Match max_marks exactly to NEEDED (those are the real SEE item sizes for this paper).
+- Write NEW isomorphic questions: same skill as a template (MCQ/fact/2-point/4-step), different example, numbers, organism, or scenario.
+- Never reprint a template or an ALREADY ASKED item.
+- Every question must be answerable from CONTEXT plus Grade 10 facts for this chapter.
+- Do NOT ask vague meta questions like "Why is X — Overview important?".
+- Cover different ideas; no two prompts that test the same fact.
+- expected_points = short mark-scheme bullets (one bullet per mark).
 - Return JSON only:
 {{"questions":[{{"difficulty":"easy|medium|hard","prompt":"...","max_marks":number,"expected_points":["..."]}}]}}
 """
@@ -622,13 +695,15 @@ Rules:
             "marks_medium": config.marks_medium,
             "marks_hard": config.marks_hard,
         },
-        context_fingerprint=context_fingerprint_from_text(context),
+        context_fingerprint=context_fingerprint_from_text(
+            context + "\nT:\n" + template_block + "\nA:\n" + avoided_block
+        ),
     )
     try:
         text, _live, _meta = await get_inference().generate_cached(
             cache_spec,
             prompt,
-            system="Return valid JSON only. Questions must stay inside the chapter CONTEXT.",
+            system="Return valid JSON only. New SEE-template questions; never copy the printed bank.",
             temperature=0.4,
             max_tokens=1600,
             allow_offline=False,
@@ -666,6 +741,10 @@ Rules:
                 continue
             if "overview" in prompt_text.lower():
                 continue
+            if is_repeat(prompt_text, avoided):
+                continue
+            if templates and is_repeat(prompt_text, [t["stem"] for t in templates], threshold=0.84):
+                continue
             if re.search(r"ज्ञ[ठडटछण्]|टघ|्््|(?:\sद्द\s){2,}", prompt_text):
                 continue
             diff = (q.get("difficulty") or "medium").lower()
@@ -702,7 +781,6 @@ async def create_assessment(
     from app.models import Chapter, Subject
     from app.services.rag import chapter_passages_for_practice
 
-    config = config or AssessmentConfig()
     topic = db.get(Topic, topic_id) if topic_id else None
     chapter = None
     if chapter_id:
@@ -722,6 +800,11 @@ async def create_assessment(
         resolved_subject_id = resolved_subject_id or chapter.subject_id
 
     subject = db.get(Subject, resolved_subject_id) if resolved_subject_id else None
+    config = practice_config_for(
+        subject.code if subject else None,
+        (chapter.title_en if chapter else None) or (topic.title_en if topic else ""),
+        base=config or AssessmentConfig(),
+    )
     chapter_title = (chapter.title_en if chapter else None) or (topic.title_en if topic else "Chapter practice")
     subject_name = subject.name_en if subject else None
     student = db.get(Student, student_id)
@@ -764,6 +847,13 @@ async def create_assessment(
             }
         ] + passages
 
+    templates = match_templates(clean_title, topic.title_en if topic else None)
+    avoided = _recent_practice_prompts(
+        db,
+        student_id=student_id,
+        chapter_id=chapter_id,
+        topic_id=topic.id if topic else None,
+    )
     llm_questions = await _llm_chapter_questions(
         chapter_title=clean_title,
         subject_name=subject_name,
@@ -772,6 +862,8 @@ async def create_assessment(
         passages=passages,
         config=config,
         language=practice_language,
+        templates=templates,
+        avoided_prompts=avoided,
     )
     # Drop vague meta prompts if the model still emits them
     if llm_questions:
@@ -800,37 +892,49 @@ async def create_assessment(
     order = 0
     max_score = 0.0
 
-    # Prefer textbook-passage fallback over generic topic templates
-    bank = (
-        _fallback_bank_from_passages(clean_title, passages, language=practice_language)
-        if passages
-        else (
-            _question_bank_for_topic(topic, language=practice_language)
-            if topic
-            else _fallback_bank_from_passages(clean_title, [], language=practice_language)
-        )
+    passage_bank = _fallback_bank_from_passages(clean_title, passages, language=practice_language)
+    template_bank = (
+        _bank_from_templates(clean_title, templates, language=practice_language, avoided=avoided)
+        if templates
+        else {"easy": [], "medium": [], "hard": []}
     )
+    topic_bank = _question_bank_for_topic(topic, language=practice_language) if topic else passage_bank
+    bank: dict[str, list[tuple[str, float, list[str]]]] = {}
+    for key in ("easy", "medium", "hard"):
+        bank[key] = (template_bank.get(key) or []) + (passage_bank.get(key) or []) + (topic_bank.get(key) or [])
 
     by_diff: dict[str, list[dict]] = {"easy": [], "medium": [], "hard": []}
     for q in llm_questions or []:
         by_diff.setdefault(q["difficulty"], []).append(q)
 
+    used_prompts = list(avoided)
     for difficulty, count, marks_default in [
         ("easy", config.easy, config.marks_easy),
         ("medium", config.medium, config.marks_medium),
         ("hard", config.hard, config.marks_hard),
     ]:
         picked = by_diff.get(difficulty) or []
-        options = bank[difficulty]
+        options = bank[difficulty] or passage_bank[difficulty]
         for i in range(count):
-            if i < len(picked):
+            prompt = None
+            points: list[str] = []
+            marks = marks_default
+            if i < len(picked) and not is_repeat(picked[i]["prompt"], used_prompts):
                 item = picked[i]
                 prompt = item["prompt"]
                 marks = marks_default or item["max_marks"]
                 points = item.get("expected_points") or []
-            else:
-                prompt, marks, points = options[i % len(options)]
-                marks = marks_default or marks
+            if prompt is None:
+                for offset in range(len(options)):
+                    cand, cand_marks, cand_points = options[(i + offset) % len(options)]
+                    if not is_repeat(cand, used_prompts):
+                        prompt, marks, points = cand, marks_default or cand_marks, cand_points
+                        break
+                if prompt is None:
+                    prompt, marks, points = options[i % len(options)]
+                    marks = marks_default or marks
+                    prompt = vary_template(prompt, salt=len(used_prompts) + i)
+            used_prompts.append(prompt)
             db.add(
                 Question(
                     assessment_id=assessment.id,
