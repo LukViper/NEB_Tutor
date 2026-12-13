@@ -1,7 +1,7 @@
 name: neb_tutor
 description: NEB Grade 10 AI Tutor — curriculum-restricted SEE preparation.
 publish_to: "none"
-version: 1.0.3+4
+version: 1.0.4+5
 
 environment:
   sdk: ^3.13.3
@@ -18,6 +18,8 @@ dependencies:
   path_provider: ^2.1.5
   intl: ^0.20.2
   google_fonts: ^6.2.1
+  url_launcher: ^6.3.1
+  package_info_plus: ^8.3.0
 
 dev_dependencies:
   flutter_test:

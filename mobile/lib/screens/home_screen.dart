@@ -2,14 +2,32 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../services/app_state.dart';
+import '../services/app_update.dart';
 import '../util/subject_filters.dart';
 import '../theme/app_theme.dart';
+import '../widgets/update_prompt.dart';
 
-class HomeScreen extends StatelessWidget {
+class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key, required this.onOpenTutor, required this.onOpenSubjects});
 
   final VoidCallback onOpenTutor;
   final VoidCallback onOpenSubjects;
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  AppUpdateInfo? _update;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      final info = await loadAppUpdate(context);
+      if (mounted && info != null && info.available) setState(() => _update = info);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -38,6 +56,10 @@ class HomeScreen extends StatelessWidget {
                 ),
           ),
           const SizedBox(height: 16),
+          if (_update != null) ...[
+            UpdateAvailableBanner(info: _update!),
+            const SizedBox(height: 16),
+          ],
           _AiBanner(connected: dash?['ai_connected'] == true, model: dash?['ai_model'] as String?),
           const SizedBox(height: 16),
           if (state.error != null)
@@ -67,7 +89,7 @@ class HomeScreen extends StatelessWidget {
                         const SizedBox(height: 6),
                         Text('Phase: ${dash['continue_learning']['teaching_phase']}'),
                         const SizedBox(height: 12),
-                        FilledButton(onPressed: onOpenTutor, child: const Text('Resume tutor')),
+                        FilledButton(onPressed: widget.onOpenTutor, child: const Text('Resume tutor')),
                       ],
                     ),
             ),
@@ -92,7 +114,7 @@ class HomeScreen extends StatelessWidget {
                           strokeWidth: 5,
                         ),
                       ),
-                      onTap: onOpenSubjects,
+                      onTap: widget.onOpenSubjects,
                     ),
                 ],
               ),

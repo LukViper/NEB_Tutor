@@ -27,6 +27,26 @@ class RestoreRequest(BaseModel):
     backup_path: str
 
 
+def _landing_download_url(base: str) -> str:
+    landing = (base or "").strip().rstrip("/")
+    if not landing:
+        landing = "https://neb-tutor.vercel.app"
+    if "#download" in landing:
+        return landing
+    return f"{landing}/#download"
+
+
+@router.get("/app-update")
+async def app_update() -> dict:
+    """Latest store/APK version and landing page for in-app update prompts."""
+    settings = get_settings()
+    return {
+        "latest_version": settings.app_version,
+        "landing_url": _landing_download_url(settings.landing_page_url),
+        "notes": settings.app_update_notes or None,
+    }
+
+
 @router.get("/health")
 async def health() -> dict:
     from app.services.ai_cache import cache_health

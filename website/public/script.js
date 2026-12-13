@@ -7,7 +7,7 @@
 
   const releaseApi = "https://api.github.com/repos/LukViper/NEB_Tutor/releases/latest";
 
-  let appVersion = "1.0.2";
+  let appVersion = "1.0.4";
 
   async function loadVersion() {
     try {

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../widgets/update_prompt.dart';
 import 'home_screen.dart';
 import 'practice_screen.dart';
 import 'progress_screen.dart';
@@ -17,6 +18,14 @@ class ShellScreen extends StatefulWidget {
 
 class _ShellScreenState extends State<ShellScreen> {
   int _index = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) promptAppUpdateIfNeeded(context);
+    });
+  }
 
   @override
   Widget build(BuildContext context) {

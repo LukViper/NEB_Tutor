@@ -9,4 +9,5 @@ class AppConfig {
 
   static const String appName = 'NEB Tutor';
   static const String gradeLabel = 'Grade 10 · SEE';
+  static const String landingPageUrl = 'https://neb-tutor.vercel.app/#download';
 }

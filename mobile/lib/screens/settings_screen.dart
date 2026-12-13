@@ -4,7 +4,9 @@ import 'package:provider/provider.dart';
 
 import '../config/app_config.dart';
 import '../services/app_state.dart';
+import '../services/app_update.dart';
 import '../theme/app_theme.dart';
+import '../widgets/update_prompt.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -150,6 +152,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
               if (v != null) state.setLanguage(v);
             },
           ),
+        ),
+        const Divider(),
+        ListTile(
+          leading: const Icon(Icons.system_update_alt),
+          title: const Text('App updates'),
+          subtitle: FutureBuilder<String>(
+            future: installedAppVersion(),
+            builder: (context, snap) => Text('Installed v${snap.data ?? '…'}'),
+          ),
+          trailing: const Icon(Icons.open_in_new),
+          onTap: () async {
+            final info = await loadAppUpdate(context);
+            if (!mounted) return;
+            if (info != null && info.available) {
+              await showAppUpdateDialog(context, info);
+            } else {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    info == null
+                        ? 'Could not check for updates.'
+                        : 'You are on the latest version (v${info.currentVersion}).',
+                  ),
+                  action: SnackBarAction(
+                    label: 'Download page',
+                    onPressed: () => openLandingPage(
+                      info?.landingUrl ?? AppConfig.landingPageUrl,
+                    ),
+                  ),
+                ),
+              );
+            }
+          },
         ),
         const Divider(),
         const Text('AI service', style: TextStyle(fontWeight: FontWeight.w700)),
