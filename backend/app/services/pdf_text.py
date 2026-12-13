@@ -126,23 +126,31 @@ def _find_toc_page(raw_pages: list[tuple[int, str]]) -> tuple[int, str] | None:
     best_score = 0
     for page_num, raw in raw_pages[:25]:
         score = 0
-        head = raw.lstrip()[:80]
+        head = raw.lstrip()[:120]
+        has_contents_heading = False
         if "Table of Contents" in raw or "table of contents" in raw.lower():
-            score += 8
+            score += 20
+            has_contents_heading = True
         if re.search(r"(?m)^\s*Contents\s*$", raw):
-            score += 8
-        if any(m in raw for m in ('ljifo;"rL', "ljifo;\"rL", "विषयसूची")):
-            score += 8
+            score += 20
+            has_contents_heading = True
+        if any(m in raw for m in _TOC_MARKERS_RAW if m not in {"Contents", "Table of Contents"}):
+            score += 20
+            has_contents_heading = True
         # Economics contents page starts with Preeti विषयवस्तु — not a mid-preface mention
         if head.startswith("ljifoj:t"):
-            score += 8
+            score += 20
+            has_contents_heading = True
+        # Preeti "एकाइ" (PsfO) is on Economics TOC *and* Science body pages about units.
+        # Only boost it when this page is already a contents listing.
         if raw.count("PsfO") >= 3:
-            score += 6 + raw.count("PsfO")
+            score += 8 if has_contents_heading else 1
         if re.search(r"(?m)^\s*Unit\s+\d", raw) and re.search(r"(?m)^\s*Contents\s*$", raw):
             score += 6
         uni = _preeti_to_unicode(raw) if _looks_like_preeti(raw) else raw
         if "विषयसूची" in uni[:200]:
-            score += 8
+            score += 20
+            has_contents_heading = True
         if score > best_score:
             best_score = score
             best = (page_num, raw)

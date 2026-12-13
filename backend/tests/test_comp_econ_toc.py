@@ -81,6 +81,19 @@ def test_computer_science_toc_units():
     assert chapters[0]["page_start"] == 1
 
 
+def test_science_toc_not_confused_with_unit_chapter():
+    """Science TOC is ljifo;\"rL — do not pick the later 'types of units' body page."""
+    pdf = curriculum_grade10_dir() / "NEB_G10_Science_Technology_2082.pdf"
+    if not pdf.exists():
+        return
+    pages = extract_pdf_pages(pdf)
+    chapters = detect_chapters(pages, file_path=pdf)
+    assert len(chapters) == 19
+    assert chapters[0]["page_start"] == 1
+    assert chapters[1]["page_start"] == 15
+    assert chapters[-1]["page_start"] >= 400
+
+
 def test_economics_toc_units():
     pdf = curriculum_grade10_dir() / "NEB_G10_Economics_2082.pdf"
     if not pdf.exists():

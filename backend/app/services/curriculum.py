@@ -682,7 +682,7 @@ def _subject_needs_reextract(db: Session, subject_id: int) -> bool:
         return True
     if len(chapters) == 1 and "Full Textbook" in (chapters[0].title_en or ""):
         return True
-    expected_units = {"COMP": 5, "ECON": 6}
+    expected_units = {"COMP": 5, "ECON": 6, "SCI": 19}
     if subject and subject.code in expected_units and len(chapters) != expected_units[subject.code]:
         return True
     # Social was previously split into every lesson; prefer unit-level English chapters
