@@ -33,20 +33,22 @@ class HomeScreen extends StatelessWidget {
           const SizedBox(height: 4),
           Text(
             'Your NEB Grade 10 personal tutor',
-            style: Theme.of(context).textTheme.bodyLarge?.copyWith(color: AppTheme.leaf),
+            style: Theme.of(context).textTheme.bodyLarge?.copyWith(
+                  color: Theme.of(context).colorScheme.primary,
+                ),
           ),
           const SizedBox(height: 16),
           _AiBanner(connected: dash?['ai_connected'] == true, model: dash?['ai_model'] as String?),
           const SizedBox(height: 16),
           if (state.error != null)
             Card(
-              color: Colors.red.shade50,
+              color: Theme.of(context).colorScheme.errorContainer,
               child: Padding(
                 padding: const EdgeInsets.all(14),
                 child: Text(
                   'Backend unreachable.\n${state.error}\n\nYou can still open Settings to set the API URL. '
                   'Saved progress lives on the backend SQLite database.',
-                  style: const TextStyle(color: Colors.red),
+                  style: TextStyle(color: Theme.of(context).colorScheme.onErrorContainer),
                 ),
               ),
             ),

@@ -491,7 +491,7 @@ class _TutorScreenState extends State<TutorScreen> {
                     padding: const EdgeInsets.only(right: 4),
                     child: Text(
                       _phase!,
-                      style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                      style: TextStyle(fontSize: 12, color: AppTheme.mutedText(context)),
                     ),
                   ),
                 TextButton(onPressed: _startNewChat, child: const Text('New')),
@@ -517,6 +517,13 @@ class _TutorScreenState extends State<TutorScreen> {
               }
               final m = _messages[index];
               final mine = m.role == 'student';
+              final cs = Theme.of(context).colorScheme;
+              final bubble = mine
+                  ? cs.primary
+                  : (m.refusal ? cs.errorContainer : cs.surfaceContainerHighest);
+              final onBubble = mine
+                  ? cs.onPrimary
+                  : (m.refusal ? cs.onErrorContainer : cs.onSurface);
               return Align(
                 alignment: mine ? Alignment.centerRight : Alignment.centerLeft,
                 child: Container(
@@ -524,18 +531,16 @@ class _TutorScreenState extends State<TutorScreen> {
                   padding: const EdgeInsets.all(14),
                   constraints: BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.86),
                   decoration: BoxDecoration(
-                    color: mine
-                        ? AppTheme.forest
-                        : (m.refusal ? Colors.orange.shade50 : Colors.white),
+                    color: bubble,
                     borderRadius: BorderRadius.circular(16),
-                    border: mine ? null : Border.all(color: Colors.black12),
+                    border: mine ? null : Border.all(color: cs.outlineVariant),
                   ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
                         m.text,
-                        style: TextStyle(color: mine ? Colors.white : Colors.black87, height: 1.4),
+                        style: TextStyle(color: onBubble, height: 1.4),
                       ),
                       if (m.sources.isNotEmpty) ...[
                         const SizedBox(height: 10),
@@ -543,7 +548,7 @@ class _TutorScreenState extends State<TutorScreen> {
                           'Sources',
                           style: TextStyle(
                             fontWeight: FontWeight.w700,
-                            color: mine ? Colors.white70 : AppTheme.forest,
+                            color: onBubble,
                           ),
                         ),
                         for (final s in m.sources)
@@ -551,7 +556,7 @@ class _TutorScreenState extends State<TutorScreen> {
                             '• ${s['book_title'] ?? 'Material'}${s['page_number'] != null ? ', p.${s['page_number']}' : ''}',
                             style: TextStyle(
                               fontSize: 12,
-                              color: mine ? Colors.white70 : Colors.black54,
+                              color: onBubble.withValues(alpha: 0.78),
                             ),
                           ),
                       ],

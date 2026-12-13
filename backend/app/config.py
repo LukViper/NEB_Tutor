@@ -26,7 +26,7 @@ class Settings(BaseSettings):
     persist_blob_path: str = "neb-tutor/user-state.json"
 
     # App / APK marketing version (keep in sync with repo VERSION + website).
-    app_version: str = "1.0.2"
+    app_version: str = "1.0.3"
 
     # NVIDIA Nemotron (OpenAI-compatible NIM on build.nvidia.com)
     nvidia_api_key: str = ""

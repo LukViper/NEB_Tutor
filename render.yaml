@@ -20,7 +20,7 @@ services:
       - key: HOST
         value: 0.0.0.0
       - key: APP_VERSION
-        value: "1.0.2"
+        value: "1.0.3"
       - key: DATABASE_URL
         value: sqlite:///./data/neb_tutor.db
       - key: BLOB_STORE_ID

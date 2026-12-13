@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../config/app_config.dart';
 import '../services/app_state.dart';
+import '../theme/app_theme.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -244,9 +245,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
           label: const Text('Sign out'),
         ),
         const SizedBox(height: 12),
-        const Text(
+        Text(
           'When AI is offline, imported textbooks and saved progress remain available through the backend.',
-          style: TextStyle(color: Colors.black54),
+          style: TextStyle(color: AppTheme.mutedText(context)),
         ),
       ],
     );

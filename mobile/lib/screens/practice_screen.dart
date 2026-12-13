@@ -262,7 +262,10 @@ class _PracticeScreenState extends State<PracticeScreen> {
     return ListView(
       padding: const EdgeInsets.all(20),
       children: [
-        Text('Question ${_index + 1} of ${_questions.length}', style: const TextStyle(color: AppTheme.leaf)),
+        Text(
+          'Question ${_index + 1} of ${_questions.length}',
+          style: TextStyle(color: Theme.of(context).colorScheme.primary),
+        ),
         const SizedBox(height: 6),
         Text(
           q['prompt']?.toString() ?? '',
@@ -302,11 +305,14 @@ class _PracticeScreenState extends State<PracticeScreen> {
                   if (_evaluation!['model_answer'] != null) ...[
                     const SizedBox(height: 8),
                     const Text('Model answer', style: TextStyle(fontWeight: FontWeight.w700)),
-                    Text(_evaluation!['model_answer'].toString()),
+                    Text(_evaluation!['model_answer'].toString(), style: const TextStyle(height: 1.4)),
                     if (_evaluation!['model_answer_rationale'] != null)
                       Text(
                         _evaluation!['model_answer_rationale'].toString(),
-                        style: const TextStyle(color: Colors.black54),
+                        style: TextStyle(
+                          color: AppTheme.mutedText(context),
+                          height: 1.4,
+                        ),
                       ),
                   ],
                 ],
