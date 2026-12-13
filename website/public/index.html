@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NEB Tutor — Grade 10 study mentor</title>
+  <meta name="description" content="NEB Tutor helps Nepal Grade 10 (SEE) students learn from official CDC textbooks. Download the Android app." />
+  <meta property="og:title" content="NEB Tutor" />
+  <meta property="og:description" content="Your Grade 10 mentor, grounded in CDC textbooks." />
+  <meta property="og:image" content="/logo.png" />
+  <link rel="icon" type="image/png" href="/icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700;12..96,800&family=Source+Serif+4:opsz,wght@8..60,400;8..60,600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="sky" aria-hidden="true">
+    <span class="star s1"></span>
+    <span class="star s2"></span>
+    <span class="star s3"></span>
+    <span class="star s4"></span>
+    <span class="star s5"></span>
+    <div class="ridge"></div>
+  </div>
+
+  <header class="top">
+    <a class="brand" href="#top">
+      <img src="/icon.png" width="36" height="36" alt="" />
+      <span>NEB Tutor</span>
+    </a>
+    <nav>
+      <a href="#download">Download</a>
+      <a href="#how">How it works</a>
+    </nav>
+  </header>
+
+  <main id="top">
+    <section class="hero">
+      <div class="hero-copy">
+        <p class="brand-mark">NEB Tutor</p>
+        <h1>Grade 10 learning that stays with the textbook.</h1>
+        <p class="lede">
+          A patient mentor for SEE students in Nepal — grounded in official CDC books, available in English, with your own login and progress.
+        </p>
+        <div class="cta-row">
+          <a class="btn primary" id="download-btn" href="#download">Download for Android</a>
+          <a class="btn ghost" href="https://neb-tutor-api.onrender.com/admin" rel="noopener">Teacher admin</a>
+        </div>
+        <p class="fine">Free APK · Android 8+ · Works with your phone’s storage install</p>
+      </div>
+      <div class="hero-visual">
+        <img class="logo-glow" src="/logo.png" width="560" height="560" alt="NEB Tutor app logo: book, Himalayas, and Class 10 badge" />
+      </div>
+    </section>
+
+    <section class="panel" id="download">
+      <h2>Get the app</h2>
+      <p class="section-lede">Install on your Android phone, create an account, and start with any Grade 10 subject.</p>
+      <div class="download-actions">
+        <a class="btn primary large" id="apk-link" href="/downloads/NEB_Tutor.apk" download>
+          Download APK
+          <span class="btn-sub" id="apk-meta">Latest release · ~52 MB</span>
+        </a>
+        <ol class="install-steps">
+          <li>Open the downloaded file on your phone.</li>
+          <li>Allow install from this source if Android asks.</li>
+          <li>Sign up with a username and password.</li>
+          <li>If the app cannot reach the tutor, open Settings and set API URL to <code>https://neb-tutor-api.onrender.com</code>.</li>
+          <li>Pick a subject and ask your mentor anything from the chapter.</li>
+        </ol>
+      </div>
+      <p class="fine warn" id="apk-note" hidden></p>
+    </section>
+
+    <section class="panel quiet" id="how">
+      <h2>How students use it</h2>
+      <ul class="flow">
+        <li>
+          <strong>Ask from the book</strong>
+          <span>Explain a page, definition, or exercise using CDC textbook context.</span>
+        </li>
+        <li>
+          <strong>Practice chapters</strong>
+          <span>Generate practice questions tied to the chapter you are studying.</span>
+        </li>
+        <li>
+          <strong>Keep your progress</strong>
+          <span>Your account stores sessions and scores separately from other students.</span>
+        </li>
+      </ul>
+    </section>
+  </main>
+
+  <footer>
+    <div>
+      <strong>NEB Tutor</strong>
+      <span>Grade 10 · SEE · Nepal</span>
+    </div>
+    <div class="footer-links">
+      <a href="https://neb-tutor-api.onrender.com/api/health" rel="noopener">API status</a>
+      <a href="https://github.com/LukViper/NEB_Tutor" rel="noopener">Source</a>
+    </div>
+  </footer>
+
+  <script src="/script.js"></script>
+</body>
+</html>

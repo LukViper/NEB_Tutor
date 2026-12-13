@@ -67,6 +67,11 @@ dist/*.aab
 dist/*.ipa
 *.apk
 *.aab
+website/downloads/
+website/public/downloads/
+website/.vercel/
+website/dist/
+website/node_modules/
 
 # IDE / OS
 .idea/
