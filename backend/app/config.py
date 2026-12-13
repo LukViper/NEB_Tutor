@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     # NVIDIA Nemotron (OpenAI-compatible NIM on build.nvidia.com)
     nvidia_api_key: str = ""
     inference_base_url: str = "https://integrate.api.nvidia.com/v1"
-    inference_model: str = "nvidia/nemotron-3.5-bolt-e4b"
+    inference_model: str = "nvidia/nemotron-3.5-lightning-30b-a3b"
     inference_timeout_seconds: int = 120
 
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"

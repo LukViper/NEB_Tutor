@@ -25,7 +25,7 @@ export class NebTutor extends Container<Env> {
     PORT: "8080",
     DATABASE_URL: "sqlite:///./data/neb_tutor.db",
     INFERENCE_BASE_URL: "https://integrate.api.nvidia.com/v1",
-    INFERENCE_MODEL: "nvidia/nemotron-3.5-bolt-e4b",
+    INFERENCE_MODEL: "nvidia/nemotron-3.5-lightning-30b-a3b",
     INFERENCE_TIMEOUT_SECONDS: "120",
   };
 

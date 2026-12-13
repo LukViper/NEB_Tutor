@@ -41,7 +41,7 @@ On first start the API seeds **clearly labelled SAMPLE** Science content (not of
 ```bash
 NVIDIA_API_KEY=nvapi-...
 INFERENCE_BASE_URL=https://integrate.api.nvidia.com/v1
-INFERENCE_MODEL=nvidia/nemotron-3.5-bolt-e4b
+INFERENCE_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b
 # Optional stronger model:
 # INFERENCE_MODEL=nvidia/nemotron-3.5-lightning-30b-a3b
 ```

@@ -10,7 +10,7 @@
   "vars": {
     "DEBUG": "false",
     "INFERENCE_BASE_URL": "https://integrate.api.nvidia.com/v1",
-    "INFERENCE_MODEL": "nvidia/nemotron-3.5-bolt-e4b",
+    "INFERENCE_MODEL": "nvidia/nemotron-3.5-lightning-30b-a3b",
     "INFERENCE_TIMEOUT_SECONDS": "120"
   },
   "containers": [

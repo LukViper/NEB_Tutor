@@ -20,7 +20,7 @@ services:
       - key: INFERENCE_BASE_URL
         value: https://integrate.api.nvidia.com/v1
       - key: INFERENCE_MODEL
-        value: nvidia/nemotron-3.5-bolt-e4b
+        value: nvidia/nemotron-3.5-lightning-30b-a3b
       - key: INFERENCE_TIMEOUT_SECONDS
         value: "120"
       - key: NVIDIA_API_KEY

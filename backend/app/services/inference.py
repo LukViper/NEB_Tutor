@@ -158,8 +158,15 @@ class NemotronProvider(InferenceProvider):
                         parts.append(part.get("text") or "")
                     elif isinstance(part, str):
                         parts.append(part)
-                return "".join(parts).strip()
-            return (content or "").strip()
+                text = "".join(parts).strip()
+            else:
+                text = (content or "").strip()
+            # Some Nemotron variants put the answer in reasoning_content when content is empty.
+            if not text:
+                reasoning = message.get("reasoning_content")
+                if isinstance(reasoning, str):
+                    text = reasoning.strip()
+            return text
 
 
 class OfflineFallbackProvider(InferenceProvider):
