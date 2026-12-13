@@ -1,0 +1,7 @@
+{
+  "name": "NEB Tutor",
+  "version": "1.0.2",
+  "build": 3,
+  "released": "2026-12-13",
+  "notes": "Persistent student accounts across API deploys; tutor story Q&A fixes."
+}

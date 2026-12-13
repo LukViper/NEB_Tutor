@@ -21,6 +21,7 @@ from app.models import (
 )
 from app.schemas.common import SourceReference, TutorMessageResponse
 from app.services.inference import REFUSAL_MESSAGE, get_inference
+from app.services.persistence import save_user_state_from_session
 from app.services.rag import (
     build_context_block,
     is_grounding_sufficient,
@@ -640,6 +641,7 @@ Cite (Book, p.X) when CONTEXT has page numbers.
     db.commit()
 
     _update_progress(db, student_id, topic_id, new_phase)
+    save_user_state_from_session(db)
 
     return TutorMessageResponse(
         session_id=session.id,

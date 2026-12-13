@@ -17,6 +17,7 @@ from app.services.auth import (
     student_public,
     verify_password,
 )
+from app.services.persistence import save_user_state_from_session
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -59,6 +60,7 @@ def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> AuthRes
     db.add(student)
     db.commit()
     db.refresh(student)
+    save_user_state_from_session(db, force=True)
     assert student.auth_token is not None
     return AuthResponse(token=student.auth_token, student=student_public(student))
 
@@ -73,6 +75,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)) -> AuthResponse:
     student.auth_token = issue_token()
     db.commit()
     db.refresh(student)
+    save_user_state_from_session(db, force=True)
     assert student.auth_token is not None
     return AuthResponse(token=student.auth_token, student=student_public(student))
 
@@ -84,6 +87,7 @@ def logout(
 ) -> dict[str, str]:
     student.auth_token = None
     db.commit()
+    save_user_state_from_session(db, force=True)
     return {"status": "ok"}
 
 

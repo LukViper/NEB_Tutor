@@ -20,6 +20,14 @@ class Settings(BaseSettings):
 
     database_url: str = "sqlite:///./data/neb_tutor.db"
 
+    # Optional: snapshot student accounts to Vercel Blob (survives Render free redeploys).
+    blob_read_write_token: str = ""
+    blob_store_id: str = ""
+    persist_blob_path: str = "neb-tutor/user-state.json"
+
+    # App / APK marketing version (keep in sync with repo VERSION + website).
+    app_version: str = "1.0.2"
+
     # NVIDIA Nemotron (OpenAI-compatible NIM on build.nvidia.com)
     nvidia_api_key: str = ""
     inference_base_url: str = "https://integrate.api.nvidia.com/v1"

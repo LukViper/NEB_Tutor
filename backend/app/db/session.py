@@ -2,24 +2,41 @@
 
 from collections.abc import Generator
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
 from app.config import get_settings
 
+
+def normalize_database_url(url: str) -> str:
+    """Render/Neon often provide postgres://; SQLAlchemy needs a dialect driver."""
+    raw = (url or "").strip()
+    if raw.startswith("postgres://"):
+        raw = "postgresql://" + raw[len("postgres://") :]
+    if raw.startswith("postgresql://") and "+psycopg" not in raw and "+psycopg2" not in raw:
+        raw = "postgresql+psycopg://" + raw[len("postgresql://") :]
+    return raw
+
+
 settings = get_settings()
+DATABASE_URL = normalize_database_url(settings.database_url)
+IS_SQLITE = DATABASE_URL.startswith("sqlite")
 
 connect_args = (
     {"check_same_thread": False, "timeout": 60}
-    if settings.database_url.startswith("sqlite")
-    else {}
+    if IS_SQLITE
+    else {"connect_timeout": 30}
 )
-engine = create_engine(settings.database_url, connect_args=connect_args)
+engine = create_engine(
+    DATABASE_URL,
+    connect_args=connect_args,
+    pool_pre_ping=not IS_SQLITE,
+)
 
 
 @event.listens_for(engine, "connect")
 def _set_sqlite_pragma(dbapi_connection, connection_record) -> None:  # noqa: ARG001
-    if settings.database_url.startswith("sqlite"):
+    if IS_SQLITE:
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.execute("PRAGMA journal_mode=WAL")
@@ -40,34 +57,43 @@ def get_db() -> Generator[Session, None, None]:
 
 
 def init_db() -> None:
-    """Create all tables and apply lightweight SQLite column migrations."""
+    """Create all tables and apply lightweight column migrations."""
     from app import models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
-    _migrate_sqlite_columns()
+    _migrate_auth_columns()
 
 
-def _migrate_sqlite_columns() -> None:
-    """Add auth columns to existing SQLite DBs (create_all does not alter)."""
-    if not settings.database_url.startswith("sqlite"):
+def _migrate_auth_columns() -> None:
+    """Add auth columns when upgrading older DBs (create_all does not alter)."""
+    inspector = inspect(engine)
+    if "students" not in inspector.get_table_names():
         return
-    statements = [
-        "ALTER TABLE students ADD COLUMN username VARCHAR(64)",
-        "ALTER TABLE students ADD COLUMN password_hash VARCHAR(255)",
-        "ALTER TABLE students ADD COLUMN auth_token VARCHAR(64)",
+    existing = {col["name"] for col in inspector.get_columns("students")}
+    additions = [
+        ("username", "VARCHAR(64)"),
+        ("password_hash", "VARCHAR(255)"),
+        ("auth_token", "VARCHAR(64)"),
     ]
     with engine.begin() as conn:
-        existing = {
-            row[1]
-            for row in conn.exec_driver_sql("PRAGMA table_info(students)").fetchall()
-        }
-        for sql in statements:
-            col = sql.rsplit(" ADD COLUMN ", 1)[-1].split(" ", 1)[0]
-            if col not in existing:
-                conn.exec_driver_sql(sql)
+        for col, col_type in additions:
+            if col in existing:
+                continue
+            conn.execute(text(f"ALTER TABLE students ADD COLUMN {col} {col_type}"))
         # Best-effort unique indexes (ignore if already present)
-        for idx_sql in (
-            "CREATE UNIQUE INDEX IF NOT EXISTS ix_students_username ON students (username)",
-            "CREATE UNIQUE INDEX IF NOT EXISTS ix_students_auth_token ON students (auth_token)",
-        ):
-            conn.exec_driver_sql(idx_sql)
+        if IS_SQLITE:
+            for idx_sql in (
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_students_username ON students (username)",
+                "CREATE UNIQUE INDEX IF NOT EXISTS ix_students_auth_token ON students (auth_token)",
+            ):
+                conn.execute(text(idx_sql))
+        else:
+            for idx_name, col in (
+                ("ix_students_username", "username"),
+                ("ix_students_auth_token", "auth_token"),
+            ):
+                conn.execute(
+                    text(
+                        f"CREATE UNIQUE INDEX IF NOT EXISTS {idx_name} ON students ({col})"
+                    )
+                )

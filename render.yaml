@@ -1,3 +1,7 @@
+databases: []
+# Prefer a Render Postgres when billing allows (one free DB per workspace).
+# Until then the API keeps SQLite and snapshots user accounts to Vercel Blob.
+
 services:
   - type: web
     name: neb-tutor-api
@@ -15,8 +19,16 @@ services:
         value: "false"
       - key: HOST
         value: 0.0.0.0
+      - key: APP_VERSION
+        value: "1.0.2"
       - key: DATABASE_URL
         value: sqlite:///./data/neb_tutor.db
+      - key: BLOB_STORE_ID
+        value: store_NL02Gltx0CjQZH0G
+      - key: PERSIST_BLOB_PATH
+        value: neb-tutor/user-state.json
+      - key: BLOB_READ_WRITE_TOKEN
+        sync: false
       - key: INFERENCE_BASE_URL
         value: https://integrate.api.nvidia.com/v1
       - key: INFERENCE_MODEL

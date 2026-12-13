@@ -1,10 +1,10 @@
 {
   "name": "neb-tutor-website",
   "private": true,
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": "NEB Tutor download landing page",
   "scripts": {
     "dev": "python3 -m http.server 5173 --directory .",
-    "build": "rm -rf dist && mkdir -p dist/downloads && cp index.html styles.css script.js vercel.json logo.png icon.png dist/ && if [ -f downloads/NEB_Tutor.apk ]; then cp downloads/NEB_Tutor.apk dist/downloads/; fi"
+    "build": "rm -rf dist && mkdir -p dist/downloads && cp index.html styles.css script.js version.json vercel.json logo.png icon.png dist/ && if [ -f downloads/NEB_Tutor.apk ]; then cp downloads/NEB_Tutor.apk dist/downloads/; fi"
   }
 }

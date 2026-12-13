@@ -3,9 +3,30 @@
   const apkMeta = document.getElementById("apk-meta");
   const apkNote = document.getElementById("apk-note");
   const downloadBtn = document.getElementById("download-btn");
+  const versionLabel = document.getElementById("app-version");
 
-  // Prefer GitHub release asset when present; fall back to site-hosted APK.
   const releaseApi = "https://api.github.com/repos/LukViper/NEB_Tutor/releases/latest";
+
+  let appVersion = "1.0.2";
+
+  async function loadVersion() {
+    try {
+      const res = await fetch("/version.json", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (data?.version) {
+        appVersion = String(data.version);
+        if (versionLabel) {
+          versionLabel.textContent = `v${appVersion}`;
+        }
+        if (apkMeta && !apkMeta.dataset.fromRelease) {
+          apkMeta.textContent = `v${appVersion} · Android APK`;
+        }
+      }
+    } catch {
+      /* keep default */
+    }
+  }
 
   async function resolveDownload() {
     try {
@@ -20,8 +41,13 @@
       if (!asset?.browser_download_url) return;
       apkLink.href = asset.browser_download_url;
       apkLink.removeAttribute("download");
-      apkMeta.textContent = `${data.tag_name || "Latest"} · ${formatBytes(asset.size)}`;
+      const tag = data.tag_name || `v${appVersion}`;
+      apkMeta.textContent = `${tag} · ${formatBytes(asset.size)}`;
+      apkMeta.dataset.fromRelease = "1";
       downloadBtn.href = asset.browser_download_url;
+      if (versionLabel && data.tag_name) {
+        versionLabel.textContent = data.tag_name;
+      }
     } catch {
       if (apkNote) {
         apkNote.hidden = false;
@@ -37,5 +63,5 @@
     return `${mb.toFixed(mb >= 10 ? 0 : 1)} MB`;
   }
 
-  resolveDownload();
+  loadVersion().then(resolveDownload);
 })();

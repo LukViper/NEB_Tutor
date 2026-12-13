@@ -21,8 +21,9 @@ from app.api.routers import (
     tutor_routes,
 )
 from app.config import get_settings
-from app.db.session import SessionLocal, init_db
+from app.db.session import SessionLocal, engine, init_db
 from app.services.curriculum import import_official_grade10_from_disk, seed_sample_curriculum
+from app.services.persistence import restore_user_state_if_needed, save_user_state
 from app.services.progress import ensure_default_student
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -49,6 +50,7 @@ async def lifespan(_: FastAPI):
     settings.backup_path
     settings.faiss_index_file
     init_db()
+    restore_user_state_if_needed(engine)
     db = SessionLocal()
     try:
         ensure_default_student(db, settings.default_student_name, settings.default_language)
@@ -57,12 +59,18 @@ async def lifespan(_: FastAPI):
     finally:
         db.close()
     threading.Thread(target=_import_official_books_background, daemon=True, name="cdc-import").start()
-    yield
+    try:
+        yield
+    finally:
+        try:
+            save_user_state(engine, force=True)
+        except Exception:  # noqa: BLE001
+            logger.exception("Shutdown user-state save failed")
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
-    app = FastAPI(title=settings.app_name, version="1.0.0", lifespan=lifespan)
+    app = FastAPI(title=settings.app_name, version=settings.app_version, lifespan=lifespan)
     app.add_middleware(
         CORSMiddleware,
         allow_origins=["*"],

@@ -29,7 +29,12 @@ class RestoreRequest(BaseModel):
 
 @router.get("/health")
 def health() -> dict:
-    return {"status": "ok", "service": get_settings().app_name}
+    settings = get_settings()
+    return {
+        "status": "ok",
+        "service": settings.app_name,
+        "version": settings.app_version,
+    }
 
 
 @router.get("/ai/status", response_model=AIStatus)
