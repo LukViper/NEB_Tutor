@@ -6,14 +6,18 @@ from app.services.subject_language import (
 
 def test_english_subject_forces_english():
     assert teaching_language_for_subject_code("ENG") == "en"
+    assert teaching_language_for_subject_code("COMP") == "en"
     assert resolve_teaching_language(subject_code="ENG", user_language="ne") == "en"
+    assert resolve_teaching_language(subject_code="COMP", user_language="ne") == "en"
 
 
 def test_nepali_and_social_force_nepali():
     assert teaching_language_for_subject_code("NEP") == "ne"
     assert teaching_language_for_subject_code("SOC") == "ne"
+    assert teaching_language_for_subject_code("ECON") == "ne"
     assert resolve_teaching_language(subject_code="NEP", user_language="en") == "ne"
     assert resolve_teaching_language(subject_code="SOC", user_language="en") == "ne"
+    assert resolve_teaching_language(subject_code="ECON", user_language="en") == "ne"
 
 
 def test_other_subjects_follow_user_preference():

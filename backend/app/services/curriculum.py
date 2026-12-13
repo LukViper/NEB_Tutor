@@ -648,6 +648,24 @@ OFFICIAL_GRADE10_BOOKS: list[dict[str, Any]] = [
         "year": 2082,
         "sort_order": 70,
     },
+    {
+        "code": "COMP",
+        "name_en": "Computer Science",
+        "name_ne": "कम्प्युटर विज्ञान",
+        "file": "NEB_G10_Computer_Science_2082.pdf",
+        "title": "Computer Science Grade 10 (2082)",
+        "year": 2082,
+        "sort_order": 80,
+    },
+    {
+        "code": "ECON",
+        "name_en": "Economics",
+        "name_ne": "अर्थशास्त्र",
+        "file": "NEB_G10_Economics_2082.pdf",
+        "title": "Economics Grade 10 (2082)",
+        "year": 2082,
+        "sort_order": 90,
+    },
 ]
 
 
@@ -668,7 +686,7 @@ def _subject_needs_reextract(db: Session, subject_id: int) -> bool:
     if subject and subject.code == "SOC" and len(chapters) > 15:
         return True
     # Nepali-only display titles for subjects that have official English CDC names
-    if subject and subject.code in {"SCI", "ACCOUNT", "SOC"}:
+    if subject and subject.code in {"SCI", "ACCOUNT", "SOC", "ECON"}:
         nepali_titles = sum(1 for c in chapters if looks_devanagari(c.title_en))
         if nepali_titles >= max(1, len(chapters) // 2):
             return True

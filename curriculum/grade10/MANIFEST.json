@@ -48,6 +48,14 @@
     "office_operations_accounting": {
       "primary": "NEB_G10_Office_Operations_Accounting_2082.pdf",
       "source": "CDC mirror (bishwokarma)"
+    },
+    "computer_science": {
+      "primary": "NEB_G10_Computer_Science_2082.pdf",
+      "source": "CDC giwmscdnone"
+    },
+    "economics": {
+      "primary": "NEB_G10_Economics_2082.pdf",
+      "source": "CDC giwmscdnone"
     }
   },
   "files": {
@@ -110,6 +118,14 @@
     "NEB_G10_Social_Studies_2082.pdf": {
       "bytes": 4368154,
       "mb": 4.37
+    },
+    "NEB_G10_Computer_Science_2082.pdf": {
+      "bytes": 30988231,
+      "mb": 29.55
+    },
+    "NEB_G10_Economics_2082.pdf": {
+      "bytes": 3150977,
+      "mb": 3.0
     }
   }
 }
