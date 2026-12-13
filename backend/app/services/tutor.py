@@ -20,6 +20,11 @@ from app.models import (
     TopicStatus,
 )
 from app.schemas.common import SourceReference, TutorMessageResponse
+from app.config import get_settings
+from app.services.ai_cache.keys import context_fingerprint_from_text
+from app.services.ai_cache.normalize import normalize_question
+from app.services.ai_cache.types import CachePurpose, GenerationCacheSpec
+from app.services.ai_cache.versions import DEFAULT_CURRICULUM_VERSION, SYSTEM_PROMPT_VERSION
 from app.services.inference import REFUSAL_MESSAGE, get_inference
 from app.services.persistence import save_user_state_from_session
 from app.services.rag import (
@@ -368,6 +373,7 @@ async def handle_tutor_message(
     )
 
     turn_count = db.query(ConversationMessage).filter(ConversationMessage.session_id == session.id).count()
+    prior_turn_count = turn_count
     phase = _infer_phase(message, session.teaching_phase, turn_count)
 
     student_msg = ConversationMessage(
@@ -596,7 +602,29 @@ Reply as their mentor. Answer first, then optionally one short check question.
 Cite (Book, p.X) when CONTEXT has page numbers.
 """
     inference = get_inference()
-    reply, used_live = await inference.generate(prompt, system=SYSTEM_PROMPT, temperature=0.35)
+    settings = get_settings()
+    cache_spec = GenerationCacheSpec(
+        purpose=CachePurpose.TUTOR_FIRST_TURN,
+        normalized_question=normalize_question(message),
+        language=language,
+        curriculum_version=DEFAULT_CURRICULUM_VERSION,
+        subject_code=_subject_code(db, subject_id),
+        chapter_id=chapter_id,
+        topic_id=topic_id,
+        teaching_phase=phase,
+        system_prompt_version=SYSTEM_PROMPT_VERSION,
+        prompt_template_version="tutor-prompt-v1",
+        model_identifier=settings.inference_model,
+        generation_parameters={"temperature": 0.35, "max_tokens": 1024},
+        context_fingerprint=context_fingerprint_from_text(context),
+        has_dialogue_history=prior_turn_count > 0,
+    )
+    reply, used_live, cache_meta = await inference.generate_cached(
+        cache_spec,
+        prompt,
+        system=SYSTEM_PROMPT,
+        temperature=0.35,
+    )
     # Strip accidental refusal stubs / clarifying-question loops
     needs_retry = (
         REFUSAL_MESSAGE[:40] in reply
@@ -609,8 +637,27 @@ Cite (Book, p.X) when CONTEXT has page numbers.
             + "\n\nIMPORTANT: Give a direct Grade 10 answer now using CONTEXT and RECENT_DIALOGUE. "
             "Do not ask the student to clarify. If CONTEXT has character names or a moral, state them."
         )
-        retry, retry_live = await inference.generate(
-            retry_prompt, system=SYSTEM_PROMPT, temperature=0.3
+        retry_spec = GenerationCacheSpec(
+            purpose=CachePurpose.TUTOR_FIRST_TURN,
+            normalized_question=normalize_question(message),
+            language=language,
+            curriculum_version=DEFAULT_CURRICULUM_VERSION,
+            subject_code=_subject_code(db, subject_id),
+            chapter_id=chapter_id,
+            topic_id=topic_id,
+            teaching_phase=phase,
+            system_prompt_version=SYSTEM_PROMPT_VERSION,
+            prompt_template_version="tutor-prompt-v1",
+            model_identifier=settings.inference_model,
+            generation_parameters={"temperature": 0.3, "max_tokens": 1024, "retry_pass": 2},
+            context_fingerprint=context_fingerprint_from_text(context),
+            has_dialogue_history=prior_turn_count > 0,
+        )
+        retry, retry_live, _retry_meta = await inference.generate_cached(
+            retry_spec,
+            retry_prompt,
+            system=SYSTEM_PROMPT,
+            temperature=0.3,
         )
         if retry and not _is_clarifying_loop(retry) and REFUSAL_MESSAGE[:40] not in retry:
             reply = retry
@@ -643,6 +690,8 @@ Cite (Book, p.X) when CONTEXT has page numbers.
                 "chapter_id": chapter_id,
                 "topic_id": topic_id,
                 "mentor_mode": True,
+                "ai_cache_hit": cache_meta.cache_hit,
+                "ai_cache_eligible": cache_meta.cache_eligible,
             }
         ),
     )

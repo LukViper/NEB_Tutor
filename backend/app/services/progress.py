@@ -23,6 +23,7 @@ from app.schemas.common import (
     SubjectSummary,
 )
 from app.services.inference import get_inference
+from app.services.subject_filters import is_student_facing_subject
 
 
 def ensure_default_student(db: Session, name: str = "Student", language: str = "en") -> Student:
@@ -40,6 +41,8 @@ def subject_summaries(db: Session, student_id: int) -> list[SubjectSummary]:
     subjects = db.query(Subject).filter(Subject.is_active.is_(True)).order_by(Subject.sort_order).all()
     out: list[SubjectSummary] = []
     for s in subjects:
+        if not is_student_facing_subject(s):
+            continue
         chapters = db.query(Chapter).filter(Chapter.subject_id == s.id).count()
         topics = (
             db.query(Topic)

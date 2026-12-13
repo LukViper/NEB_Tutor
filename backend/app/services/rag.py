@@ -87,7 +87,7 @@ def _filter_verified(results: list[dict[str, Any]], *, verified_only: bool) -> l
             if r.get("verification_status") == DocumentVerification.VERIFIED.value
             and not r.get("is_sample")
         ]
-    return [r for r in results if not r.get("is_sample")]
+    return list(results)
 
 
 def _ordered_content_tokens(query: str) -> list[str]:

@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/app_state.dart';
+import '../util/subject_filters.dart';
 import '../theme/app_theme.dart';
 
 class TutorScreen extends StatefulWidget {
@@ -82,9 +83,7 @@ class _TutorScreenState extends State<TutorScreen> {
 
   Future<void> _pickSubject() async {
     final state = context.read<AppState>();
-    final subjects = state.subjects.cast<Map<String, dynamic>>();
-    final official = subjects.where((s) => !(s['code']?.toString().contains('SAMPLE') ?? false)).toList();
-    final list = official.isNotEmpty ? official : subjects.toList();
+    final list = officialSubjects(state.subjects);
     if (list.isEmpty) return;
     final chosen = await showModalBottomSheet<Map<String, dynamic>>(
       context: context,

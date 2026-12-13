@@ -1,64 +1,43 @@
-# Progress Log
+# AI Cache — Progress
 
-## Status: Core end-to-end workflow complete (2026-05-06)
+## Done
 
-Live smoke check:
-- `GET /api/health` → ok
-- `GET /api/ai/status` → Ollama disconnected (expected until installed)
-- `POST /api/tutor/message` photosynthesis → grounded SAMPLE reply with sources
-- Flutter `analyze`: no errors (info-only async context lints)
-- Backend pytest: 11 passed
+- [x] Backend audit and `plan.md`
+- [x] Config env vars (`REDIS_URL`, `AI_CACHE_*`)
+- [x] `app/services/ai_cache/` module (keys, policy, Redis, single-flight, metrics)
+- [x] `InferenceRouter.generate_cached`
+- [x] Tutor first-turn + practice question integration
+- [x] Evaluations remain uncached (direct `generate`)
+- [x] Admin cache API (`/api/admin/cache/*`)
+- [x] Health includes cache summary
+- [x] Tests `tests/test_ai_cache.py` (10 passed locally)
+- [x] Benchmark `scripts/benchmark_ai_cache.py`
+- [x] `docker-compose.yml`, `backend/docs/AI_CACHE_DEPLOY.md`, `.env.example`, `render.yaml` hooks
+- [x] Core tests adjusted for SAMPLE subject API filter + retrieval `db=` session
 
-### Phase 1 — Foundation
-- [x] Repository inspected (empty)
-- [x] `plan.md` created
-- [x] Backend scaffold + SQLite schema
-- [x] API routers
-- [x] Flutter UI foundation (7 screens + shell)
-- [x] Subject/chapter/topic management
+## Tests (local)
 
-### Phase 2 — Curriculum
-- [x] PDF/TXT ingestion
-- [x] Chunking + metadata
-- [x] Local FAISS + hash/MiniLM embeddings
-- [x] Retrieval + source references + refusal policy
+| Suite | Result |
+|-------|--------|
+| `tests/test_ai_cache.py` | 10 passed |
+| Full `tests/` | run `PYTHONPATH=. pytest tests/` in backend venv |
 
-### Phase 3 — AI Tutor
-- [x] Inference provider abstraction (Ollama + offline grounded fallback)
-- [x] Socratic teaching phases
-- [x] Grounded responses + conversation persistence
+## Benchmark (mocked 50ms generation)
 
-### Phase 4 — Exam Preparation
-- [x] Answer evaluation (estimated marks)
-- [x] Practice assessments (1E/2M/3H configurable)
-- [x] Mistake tracking
+| Concurrency | Mode | AI generations |
+|-------------|------|----------------|
+| 1 | no cache | 1 |
+| 1 | cache | 1 |
+| 10 | no cache | 10 |
+| 10 | cache + coalesce | 1 |
+| 100 | no cache | 100 |
+| 100 | cache + coalesce | 1 |
 
-### Phase 5 — Image Support
-- [x] Camera / gallery (Flutter)
-- [x] OCR pipeline (Tesseract when installed)
-- [x] Correction + explain/evaluate flow
+## Outstanding
 
-### Phase 6 — Student Memory
-- [x] Topic progress statuses
-- [x] Session resume via dashboard
-- [x] Recommendations + weakness fields
+- Operator: set `REDIS_URL` on Render (Key Value / Upstash)
+- Optional: admin HTML panel section for cache stats
 
-### Phase 7 — Finalization
-- [x] Backend tests: **11 passed**
-- [x] Documentation (README, plan, progress)
-- [ ] APK built on this machine (instructions provided; requires device/emulator)
-- [ ] Ollama / Tesseract installed on host (documented; not pre-installed)
+## Issues
 
-## Test results
-
-```
-cd backend && .venv/bin/pytest -q
-# 11 passed
-```
-
-## Notes
-
-- Started: 2026-05-06
-- SAMPLE Science data is explicitly labelled — not official CDC content
-- Live LLM requires Ollama + `qwen2.5:3b-instruct` (or configured model)
-- Android cleartext HTTP enabled for local LAN backend during development
+- PyPI install may timeout in some CI/sandbox environments; use project venv on dev machines.

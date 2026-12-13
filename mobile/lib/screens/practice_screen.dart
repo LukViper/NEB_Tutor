@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../services/app_state.dart';
+import '../util/subject_filters.dart';
 import '../theme/app_theme.dart';
 
 class PracticeScreen extends StatefulWidget {
@@ -48,11 +49,8 @@ class _PracticeScreenState extends State<PracticeScreen> {
 
   List<dynamic> get _questions => (_assessment?['questions'] as List<dynamic>? ?? []);
 
-  List<Map<String, dynamic>> _officialSubjects(AppState state) {
-    final all = state.subjects.cast<Map<String, dynamic>>();
-    final official = all.where((s) => !(s['code']?.toString().contains('SAMPLE') ?? false)).toList();
-    return official.isNotEmpty ? official : all.toList();
-  }
+  List<Map<String, dynamic>> _officialSubjects(AppState state) =>
+      officialSubjects(state.subjects);
 
   Future<void> _pickChapter() async {
     final state = context.read<AppState>();

@@ -24,6 +24,7 @@ from app.config import get_settings
 from app.db.session import SessionLocal, engine, init_db
 from app.services.curriculum import import_official_grade10_from_disk, seed_sample_curriculum
 from app.services.persistence import restore_user_state_if_needed, save_user_state
+from app.services.ai_cache.backend import close_cache_backend
 from app.services.progress import ensure_default_student
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -66,6 +67,10 @@ async def lifespan(_: FastAPI):
             save_user_state(engine, force=True)
         except Exception:  # noqa: BLE001
             logger.exception("Shutdown user-state save failed")
+        try:
+            await close_cache_backend()
+        except Exception:  # noqa: BLE001
+            logger.exception("Redis cache shutdown failed")
 
 
 def create_app() -> FastAPI:

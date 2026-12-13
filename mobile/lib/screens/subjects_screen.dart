@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../services/app_state.dart';
+import '../util/subject_filters.dart';
 import '../theme/app_theme.dart';
 import 'tutor_screen.dart';
 import 'practice_screen.dart';
@@ -24,11 +25,7 @@ class SubjectsScreen extends StatelessWidget {
       );
     }
 
-    final official = state.subjects
-        .cast<Map<String, dynamic>>()
-        .where((s) => !(s['code']?.toString().contains('SAMPLE') ?? false))
-        .toList();
-    final list = official.isNotEmpty ? official : state.subjects.cast<Map<String, dynamic>>().toList();
+    final list = officialSubjects(state.subjects);
 
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),

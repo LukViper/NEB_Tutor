@@ -47,12 +47,15 @@ def import_grade10(force: bool = False, db: Session = Depends(get_db)) -> dict:
 
 @router.get("/subjects", response_model=list[SubjectOut])
 def list_subjects(db: Session = Depends(get_db)) -> list[Subject]:
-    return (
+    from app.services.subject_filters import is_student_facing_subject
+
+    subjects = (
         db.query(Subject)
         .options(joinedload(Subject.chapters).joinedload(Chapter.topics))
         .order_by(Subject.sort_order)
         .all()
     )
+    return [s for s in subjects if is_student_facing_subject(s)]
 
 
 @router.get("/subjects/summary", response_model=list[SubjectSummary])

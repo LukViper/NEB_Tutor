@@ -56,6 +56,17 @@ class Settings(BaseSettings):
     admin_password: str = ""
     admin_username: str = "admin"
 
+    # Shared AI response cache (Redis). Without REDIS_URL the API still works; cache is skipped.
+    redis_url: str = ""
+    redis_socket_timeout_seconds: float = 5.0
+    ai_cache_enabled: bool = True
+    ai_cache_version: str = "1"
+    ai_cache_curriculum_version: str = "neb-g10-cdc-2082"
+    ai_cache_default_ttl: int = 2_592_000  # 30 days
+    ai_cache_ttl_practice_questions: int = 604_800  # 7 days
+    ai_cache_lock_ttl: int = 120
+    ai_cache_wait_timeout: float = 120.0
+
     @property
     def upload_path(self) -> Path:
         path = Path(self.upload_dir)

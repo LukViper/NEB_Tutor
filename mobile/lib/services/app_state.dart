@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../util/subject_filters.dart';
 import 'api_client.dart';
 
 class AppState extends ChangeNotifier {
@@ -177,7 +178,8 @@ class AppState extends ChangeNotifier {
       }
       student = await client.get('/api/auth/me') as Map<String, dynamic>;
       dashboard = await client.get('/api/dashboard/${student!['id']}') as Map<String, dynamic>;
-      subjects = await client.get('/api/subjects') as List<dynamic>;
+      final rawSubjects = await client.get('/api/subjects') as List<dynamic>;
+      subjects = officialSubjects(rawSubjects);
     } on ApiException catch (e) {
       if (e.statusCode == 401) {
         await _persistAuth(null);

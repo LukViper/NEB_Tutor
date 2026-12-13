@@ -18,5 +18,6 @@ opencv-python-headless>=4.10.0
 pytest>=8.3.0
 pytest-asyncio>=0.24.0
 python-dotenv>=1.0.1
+redis>=5.2.0
 # Optional for better retrieval quality (large download):
 # sentence-transformers>=3.3.0

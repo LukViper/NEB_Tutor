@@ -877,6 +877,8 @@ def import_official_grade10_from_disk(db: Session, *, force: bool = False) -> di
     for doc in db.query(CurriculumDocument).filter(CurriculumDocument.is_sample.is_(True)).all():
         doc.verification_status = DocumentVerification.PENDING.value
         doc.admin_notes = (doc.admin_notes or "") + " | Demoted after official CDC import."
+    for shell in db.query(Subject).filter(Subject.code.like("%SAMPLE%")).all():
+        shell.is_active = False
     db.commit()
 
     return {

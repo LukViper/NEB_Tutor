@@ -10,6 +10,8 @@ import httpx
 
 from app.config import get_settings
 from app.schemas.common import AIStatus
+from app.services.ai_cache.service import get_or_generate
+from app.services.ai_cache.types import CacheLookupMeta, GenerationCacheSpec
 
 logger = logging.getLogger(__name__)
 
@@ -253,6 +255,26 @@ class InferenceRouter:
             text = await self.fallback.generate(prompt, system, temperature, max_tokens)
             return text, False
         raise RuntimeError("Inference unavailable")
+
+    async def generate_cached(
+        self,
+        spec: GenerationCacheSpec,
+        prompt: str,
+        system: str | None = None,
+        temperature: float = 0.3,
+        max_tokens: int = 1024,
+        allow_offline: bool = True,
+    ) -> tuple[str, bool, CacheLookupMeta]:
+        async def _run() -> tuple[str, bool]:
+            return await self.generate(
+                prompt,
+                system=system,
+                temperature=temperature,
+                max_tokens=max_tokens,
+                allow_offline=allow_offline,
+            )
+
+        return await get_or_generate(spec, _run, prompt_for_token_estimate=(system or "") + prompt)
 
 
 _router: InferenceRouter | None = None

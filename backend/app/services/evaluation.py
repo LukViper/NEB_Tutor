@@ -20,6 +20,11 @@ from app.models import (
     TopicStatus,
 )
 from app.schemas.common import AssessmentConfig, EvaluationOut, SourceReference
+from app.config import get_settings
+from app.services.ai_cache.keys import context_fingerprint_from_text
+from app.services.ai_cache.normalize import normalize_question
+from app.services.ai_cache.types import CachePurpose, GenerationCacheSpec
+from app.services.ai_cache.versions import DEFAULT_CURRICULUM_VERSION, PRACTICE_PROMPT_TEMPLATE_VERSION
 from app.services.inference import get_inference
 from app.services.rag import (
     build_context_block,
@@ -41,6 +46,16 @@ DISCLAIMER = (
 
 def _tokenize(text: str) -> set[str]:
     return {t for t in re.findall(r"[a-zA-Z\u0900-\u097F]+", text.lower()) if len(t) > 2}
+
+
+def _as_str_list(value: object, fallback: list[str]) -> list[str]:
+    if value is None:
+        return fallback
+    if isinstance(value, list):
+        return [str(v) for v in value]
+    if isinstance(value, str) and value.strip():
+        return [value.strip()]
+    return fallback
 
 
 def _keyword_score(student: str, expected_points: list[str], max_marks: float) -> tuple[float, list[str], list[str]]:
@@ -217,10 +232,10 @@ If CONTEXT cannot support evaluation, set estimated_score to null and missing_po
                 if data.get("estimated_score") is not None:
                     score = float(data["estimated_score"])
                     score = max(0.0, min(score, question.max_marks))
-                correct = data.get("correct_points") or correct
-                missing = data.get("missing_points") or missing
-                incorrect = data.get("incorrect_statements") or []
-                improvements = data.get("improvements") or improvements
+                correct = _as_str_list(data.get("correct_points"), correct)
+                missing = _as_str_list(data.get("missing_points"), missing)
+                incorrect = _as_str_list(data.get("incorrect_statements"), [])
+                improvements = _as_str_list(data.get("improvements"), improvements)
                 model_answer = data.get("model_answer")
                 rationale = data.get("model_answer_rationale")
         except Exception as exc:  # noqa: BLE001
@@ -536,6 +551,8 @@ async def _llm_chapter_questions(
     *,
     chapter_title: str,
     subject_name: str | None,
+    subject_code: str | None,
+    chapter_id: int | None,
     passages: list[dict],
     config: AssessmentConfig,
     language: str = "en",
@@ -582,12 +599,37 @@ Rules:
 - Return JSON only:
 {{"questions":[{{"difficulty":"easy|medium|hard","prompt":"...","max_marks":number,"expected_points":["..."]}}]}}
 """
+    settings = get_settings()
+    cache_spec = GenerationCacheSpec(
+        purpose=CachePurpose.CHAPTER_PRACTICE_QUESTIONS,
+        normalized_question=normalize_question(f"generate_questions:{chapter_title}"),
+        language=language,
+        curriculum_version=DEFAULT_CURRICULUM_VERSION,
+        subject_code=subject_code,
+        chapter_id=chapter_id,
+        system_prompt_version="practice-eval-system-v1",
+        prompt_template_version=PRACTICE_PROMPT_TEMPLATE_VERSION,
+        model_identifier=settings.inference_model,
+        generation_parameters={
+            "temperature": 0.4,
+            "max_tokens": 1600,
+            "easy": config.easy,
+            "medium": config.medium,
+            "hard": config.hard,
+            "marks_easy": config.marks_easy,
+            "marks_medium": config.marks_medium,
+            "marks_hard": config.marks_hard,
+        },
+        context_fingerprint=context_fingerprint_from_text(context),
+    )
     try:
-        text, _live = await get_inference().generate(
+        text, _live, _meta = await get_inference().generate_cached(
+            cache_spec,
             prompt,
             system="Return valid JSON only. Questions must stay inside the chapter CONTEXT.",
             temperature=0.4,
             max_tokens=1600,
+            allow_offline=False,
         )
         match = re.search(r"\{.*\}", text, re.DOTALL)
         if not match:
@@ -722,6 +764,8 @@ async def create_assessment(
     llm_questions = await _llm_chapter_questions(
         chapter_title=clean_title,
         subject_name=subject_name,
+        subject_code=subject.code if subject else None,
+        chapter_id=chapter_id,
         passages=passages,
         config=config,
         language=practice_language,

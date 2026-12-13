@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../services/app_state.dart';
+import '../util/subject_filters.dart';
 import '../theme/app_theme.dart';
 
 class HomeScreen extends StatelessWidget {
@@ -76,7 +77,7 @@ class HomeScreen extends StatelessWidget {
               title: 'Subject progress',
               child: Column(
                 children: [
-                  for (final s in (dash['subjects'] as List<dynamic>? ?? []))
+                  for (final s in officialSubjects(dash['subjects'] as List<dynamic>? ?? []))
                     ListTile(
                       contentPadding: EdgeInsets.zero,
                       title: Text(s['name_en']?.toString() ?? ''),

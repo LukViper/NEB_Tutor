@@ -24,6 +24,16 @@ from app.models import (
     TopicProgress,
     TopicStatus,
 )
+from pydantic import BaseModel, Field
+
+from app.services.ai_cache.policy import cache_effectively_enabled, set_cache_enabled_override
+from app.services.ai_cache import (
+    cache_health,
+    clear_all_cache,
+    clear_cache_for_curriculum,
+    clear_cache_for_subject,
+)
+from app.services.ai_cache.metrics import get_metrics, reset_metrics
 from app.services.progress import subject_summaries
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -59,6 +69,61 @@ def require_admin(
             detail="Invalid admin credentials",
             headers={"WWW-Authenticate": 'Basic realm="NEB Tutor Admin"'},
         )
+
+
+class CacheSettingsPatch(BaseModel):
+    enabled: bool | None = Field(default=None, description="Runtime override; null restores env default")
+
+
+@router.get("/cache/health")
+async def admin_cache_health(_: None = Depends(require_admin)) -> dict:
+    return await cache_health()
+
+
+@router.get("/cache/stats")
+async def admin_cache_stats(_: None = Depends(require_admin)) -> dict:
+    health = await cache_health()
+    return {
+        "enabled": cache_effectively_enabled(),
+        "health": {k: v for k, v in health.items() if k != "metrics"},
+        "metrics": health.get("metrics") or get_metrics().snapshot(),
+    }
+
+
+@router.post("/cache/clear")
+async def admin_cache_clear(_: None = Depends(require_admin)) -> dict:
+    deleted = await clear_all_cache()
+    return {"ok": True, "deleted_keys": deleted}
+
+
+@router.post("/cache/clear/subject/{subject_code}")
+async def admin_cache_clear_subject(subject_code: str, _: None = Depends(require_admin)) -> dict:
+    deleted = await clear_cache_for_subject(subject_code)
+    return {"ok": True, "subject": subject_code.upper(), "deleted_keys": deleted}
+
+
+@router.post("/cache/clear/curriculum")
+async def admin_cache_clear_curriculum(
+    curriculum_version: str | None = None,
+    _: None = Depends(require_admin),
+) -> dict:
+    deleted = await clear_cache_for_curriculum(curriculum_version or "")
+    return {"ok": True, "curriculum_version": curriculum_version, "deleted_keys": deleted}
+
+
+@router.patch("/cache/settings")
+def admin_cache_settings(
+    body: CacheSettingsPatch,
+    _: None = Depends(require_admin),
+) -> dict:
+    set_cache_enabled_override(body.enabled)
+    return {"ok": True, "enabled": cache_effectively_enabled()}
+
+
+@router.post("/cache/metrics/reset")
+def admin_cache_reset_metrics(_: None = Depends(require_admin)) -> dict:
+    reset_metrics()
+    return {"ok": True}
 
 
 @router.get("/overview")

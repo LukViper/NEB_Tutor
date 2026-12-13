@@ -28,12 +28,20 @@ class RestoreRequest(BaseModel):
 
 
 @router.get("/health")
-def health() -> dict:
+async def health() -> dict:
+    from app.services.ai_cache import cache_health
+
     settings = get_settings()
+    cache = await cache_health()
     return {
         "status": "ok",
         "service": settings.app_name,
         "version": settings.app_version,
+        "ai_cache": {
+            "enabled": cache.get("enabled"),
+            "redis_configured": cache.get("redis_configured"),
+            "available": cache.get("available"),
+        },
     }
 
 

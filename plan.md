@@ -1,96 +1,66 @@
-# NEB Grade 10 AI Tutor — Architecture Plan
+# AI Response Caching — Implementation Plan
 
-## Goal
+## Audit summary (backend)
 
-Curriculum-restricted personal AI tutor for Nepal NEB Grade 10 (SEE). Free to develop and operate: no paid AI APIs.
+| Area | Finding |
+|------|---------|
+| Framework | FastAPI (`app/main.py`), SQLite via SQLAlchemy |
+| AI entry | `InferenceRouter.generate()` in `app/services/inference.py` — NVIDIA Nemotron (OpenAI-compatible) + offline fallback |
+| AI call sites | `tutor.py` (mentor chat, optional retry), `evaluation.py` (answer grading JSON, chapter practice question JSON) |
+| Streaming | None — all completions are non-streaming (`stream: false`) |
+| Tutor | RAG context + `RECENT_DIALOGUE`; greetings bypass AI |
+| Personalization | Evaluations include student answer; tutor follow-ups use dialogue history |
+| Admin | HTTP Basic on `/api/admin/*` when `ADMIN_PASSWORD` set |
+| Deploy | Render web service (`render.yaml`), optional Vercel Blob persistence; no Redis today |
+| Tests | `pytest` + `conftest.py` isolated SQLite/FAISS |
 
-## Stack
+## Architectural decisions
 
-| Layer | Choice | Rationale |
-|-------|--------|-----------|
-| Mobile | Flutter (Android-first) | Available SDK; single codebase; camera/OCR plugins |
-| Backend | Python 3 + FastAPI | Fast, typed, easy local AI integration |
-| Database | SQLite + Alembic migrations | Zero-cost, file-backed, backup-friendly |
-| Vector store | FAISS + local embeddings (`sentence-transformers`) | Free, local, reliable on 16GB RAM |
-| LLM | NVIDIA Nemotron API via replaceable `InferenceProvider` | Free trial key from build.nvidia.com |
-| Embeddings | `all-MiniLM-L6-v2` (local) | Small, fast, free |
-| PDF | `pypdf` | Free text extraction |
-| OCR | Tesseract (`pytesseract`) + OpenCV preprocess | Free, local |
-| Config | `.env` / environment variables | No hardcoded secrets |
+1. **Central cache service** (`app/services/ai_cache/`) — not a rewrite of tutor/evaluation; callers pass a `GenerationCacheSpec` and a coroutine for the actual generation.
+2. **Wire point** — `InferenceRouter.generate_cached()` delegates to `AICacheService` which wraps existing `generate()`.
+3. **Redis required for shared cache** — if `REDIS_URL` is unset or Redis errors, fall back to direct AI (no fabricated cache, no process-local shared dict in production).
+4. **Cache key** — canonical JSON → SHA-256; includes grade, curriculum version, scope (subject/chapter/topic), normalized question or deterministic operation id, language, phase/style, prompt versions, model id, generation params, and **RAG context fingerprint** so identical scope+question shares entries only when grounding matches.
+5. **Eligibility (explicit policy)**  
+   - **Allow**: first-turn tutor questions (no prior session messages), chapter practice question generation (deterministic config + chapter context).  
+   - **Deny**: evaluations, conversation continuation, retry-specific prompts treated as separate keys (still cacheable per exact prompt if first-turn retry path — rare).
+6. **Single-flight** — Redis `SET key token NX EX` + poll cache with backoff; release via Lua compare-and-del; local asyncio waiters on same process coalesced via `asyncio.Event` map.
+7. **TTL** — policy module + env defaults; global `AI_CACHE_VERSION` for prompt/curriculum invalidation.
+8. **Observability** — in-process metrics struct; exposed on `/api/admin/cache/*` (no prompt bodies).
+9. **Tests** — `fakeredis` for integration-style tests; mock generation counters for coalescing.
 
-## Inference modes
-
-1. **Development / production**: NVIDIA Nemotron (`https://integrate.api.nvidia.com/v1`)
-2. **Runtime**: Configurable `INFERENCE_BASE_URL`
-3. **Future**: On-device (abstracted; not required for MVP)
-
-App remains usable offline for textbooks + progress when AI is disconnected.
-
-## Repository layout
+## Module layout
 
 ```
-NEB_teacher/
-├── plan.md
-├── progress.md
-├── README.md
-├── backend/
-│   ├── requirements.txt
-│   ├── .env.example
-│   ├── alembic/
-│   ├── app/
-│   │   ├── main.py
-│   │   ├── config.py
-│   │   ├── db/
-│   │   ├── models/
-│   │   ├── schemas/
-│   │   ├── api/routers/
-│   │   └── services/   # RAG, tutor, OCR, evaluation, curriculum
-│   ├── tests/
-│   └── sample_data/
-└── mobile/             # Flutter app
+app/services/ai_cache/
+  types.py       # GenerationCacheSpec, CachePurpose
+  normalize.py   # question normalization (NFKC, whitespace)
+  policy.py      # eligibility + TTL
+  keys.py        # canonical payload + sha256
+  metrics.py     # counters + latency hooks
+  backend.py     # Redis backend (optional)
+  coalesce.py    # single-flight orchestration
+  service.py     # get_or_generate public API
 ```
 
-## Data model (core)
+## Rollout
 
-Students, Subjects, Chapters, Topics, CurriculumDocuments, DocumentChunks,
-LearningSessions, ConversationMessages, TopicProgress, Assessments,
-Questions, StudentAnswers, EvaluationResults, MistakeRecords, ModelConfig.
+1. Config + Redis backend + metrics — **done**
+2. Keys, policy, service + inference hook — **done**
+3. Tutor + practice integration (eval bypass) — **done**
+4. Admin endpoints + health — **done**
+5. Tests + benchmark script — **done**
+6. `docker-compose.yml`, `.env.example`, `render.yaml` comments, deploy doc — **done**
 
-Topic statuses: `not_started` | `learning` | `practicing` | `needs_improvement` | `completed` | `mastered`
+## Production Redis options (Render)
 
-Document verification: `verified` | `pending` | `missing`
+- **Render Key Value** (Valkey 8): paid, persistent, private network — recommended for multi-instance API.  
+- **Upstash Redis**: serverless, per-request pricing (~free tier limits).  
+- **Self-hosted Redis** on another VPS: operational cost only.  
 
-## RAG pipeline
+Free Render web tier has **no** bundled Redis; caching stays off until `REDIS_URL` is set.
 
-PDF import → extract → segment → chunk (+ metadata) → embed → FAISS → retrieve → grounded prompt → response + citations.
+## Rollback
 
-Refuse when retrieval insufficient (curriculum restriction policy).
-
-## Teaching engine
-
-Socratic sequence: Understand → Explain → Check → Exam prep → Practice (configurable 1E/2M/3H default).
-
-## Marking engine
-
-Estimated scores only; textbook-grounded feedback; model answers; never claim official NEB marks.
-
-## Phases
-
-1. Foundation — DB, API, Flutter shell, subjects/chapters/topics
-2. Curriculum — PDF ingest, embeddings, retrieval
-3. AI Tutor — Ollama, Socratic, grounded chat
-4. Exam prep — evaluation, practice assessments
-5. Image/OCR — camera, gallery, correction
-6. Memory — progress, resume, recommendations
-7. Polish — tests, docs, APK build notes
-
-## Hardware notes (dev laptop)
-
-Intel i5-11260H, RTX 2050 4GB, 16GB RAM, Fedora. Prefer Qwen2.5 3B Instruct quantized; CPU offload via Ollama if VRAM tight.
-
-## Honest limitations
-
-- Handwriting / math OCR imperfect; always show extract for confirmation.
-- Sample curriculum data is labelled SAMPLE — not official CDC text.
-- Official textbooks must be imported by the administrator (copyright).
-- On-device inference is future work; laptop must be reachable for AI in dev mode.
+- Set `AI_CACHE_ENABLED=false` or remove `REDIS_URL` → immediate bypass.  
+- Clear keys via admin API if bad entries shipped.  
+- Bump `AI_CACHE_VERSION` to invalidate without flush.
