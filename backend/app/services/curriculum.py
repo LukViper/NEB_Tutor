@@ -682,11 +682,14 @@ def _subject_needs_reextract(db: Session, subject_id: int) -> bool:
         return True
     if len(chapters) == 1 and "Full Textbook" in (chapters[0].title_en or ""):
         return True
+    expected_units = {"COMP": 5, "ECON": 6}
+    if subject and subject.code in expected_units and len(chapters) != expected_units[subject.code]:
+        return True
     # Social was previously split into every lesson; prefer unit-level English chapters
     if subject and subject.code == "SOC" and len(chapters) > 15:
         return True
     # Nepali-only display titles for subjects that have official English CDC names
-    if subject and subject.code in {"SCI", "ACCOUNT", "SOC", "ECON"}:
+    if subject and subject.code in {"SCI", "ACCOUNT", "SOC", "ECON", "COMP"}:
         nepali_titles = sum(1 for c in chapters if looks_devanagari(c.title_en))
         if nepali_titles >= max(1, len(chapters) // 2):
             return True
@@ -734,7 +737,7 @@ def _subject_needs_reextract(db: Session, subject_id: int) -> bool:
 def apply_english_chapter_titles(db: Session) -> dict[str, int]:
     """Rename chapter/topic display titles to official English where mapped (no re-embed)."""
     updated = 0
-    for subject in db.query(Subject).filter(Subject.code.in_(["SCI", "ACCOUNT", "SOC", "MATH"])).all():
+    for subject in db.query(Subject).filter(Subject.code.in_(["SCI", "ACCOUNT", "SOC", "MATH", "COMP", "ECON"])).all():
         for chapter in db.query(Chapter).filter(Chapter.subject_id == subject.id).all():
             title_en, title_ne = localize_title(subject.code, chapter.number, chapter.title_en or "")
             # Keep existing Nepali if we already have it

@@ -15,6 +15,7 @@ _PREETI_DIGIT = str.maketrans("!@#$%^&*()", "1234567890")
 _TOC_MARKERS_RAW = (
     'ljifo;"rL',
     "ljifo;\"rL",
+    "ljifoj:t'",  # Preeti विषयवस्तु — Economics contents listing
     "Table of Contents",
     "Contents",
     "विषयसूची",
@@ -121,15 +122,32 @@ def _raw_pages(file_path: Path) -> list[tuple[int, str]]:
 
 
 def _find_toc_page(raw_pages: list[tuple[int, str]]) -> tuple[int, str] | None:
+    best: tuple[int, str] | None = None
+    best_score = 0
     for page_num, raw in raw_pages[:25]:
-        if any(marker in raw for marker in _TOC_MARKERS_RAW):
-            return page_num, raw
-        lower = raw.lower()
-        if any(m in lower for m in ("table of contents",)):
-            return page_num, raw
+        score = 0
+        head = raw.lstrip()[:80]
+        if "Table of Contents" in raw or "table of contents" in raw.lower():
+            score += 8
+        if re.search(r"(?m)^\s*Contents\s*$", raw):
+            score += 8
+        if any(m in raw for m in ('ljifo;"rL', "ljifo;\"rL", "विषयसूची")):
+            score += 8
+        # Economics contents page starts with Preeti विषयवस्तु — not a mid-preface mention
+        if head.startswith("ljifoj:t"):
+            score += 8
+        if raw.count("PsfO") >= 3:
+            score += 6 + raw.count("PsfO")
+        if re.search(r"(?m)^\s*Unit\s+\d", raw) and re.search(r"(?m)^\s*Contents\s*$", raw):
+            score += 6
         uni = _preeti_to_unicode(raw) if _looks_like_preeti(raw) else raw
-        if any(m in uni for m in ("विषयसूची",)):
-            return page_num, raw
+        if "विषयसूची" in uni[:200]:
+            score += 8
+        if score > best_score:
+            best_score = score
+            best = (page_num, raw)
+    if best is not None and best_score >= 6:
+        return best
     return None
 
 
@@ -164,6 +182,60 @@ def _is_english_unit_header(lines: list[str], idx: int) -> bool:
         return False
     # Unit titles are short; long lines are usually reading passage titles
     return len(nxt.split()) <= 5
+
+
+def _parse_computer_unit_toc(raw: str) -> list[dict[str, Any]]:
+    """CDC Computer Science: 'Unit 1\\nComputer Network…\\n1'."""
+    pattern = re.compile(
+        r"(?mi)^\s*Unit\s+(\d{1,2})\s*\n([A-Za-z][^\n]{2,90}?)\s*\n\s*(\d{1,3})\s*$"
+    )
+    entries: list[dict[str, Any]] = []
+    for match in pattern.finditer(raw):
+        title = re.sub(r"\s+", " ", match.group(2)).strip(" .\t")
+        if len(title) < 3:
+            continue
+        entries.append(
+            {
+                "number": int(match.group(1)),
+                "title": title[:200],
+                "page_start": int(match.group(3)),
+            }
+        )
+    if len(entries) < 3:
+        return []
+    return _finalize_page_ends(entries)
+
+
+def _parse_preeti_unit_single_page_toc(raw: str) -> list[dict[str, Any]]:
+    """Economics-style units: 'PsfO !\\ntitle\\n!' (one printed start page, no range)."""
+    if raw.count("PsfO") < 3:
+        return []
+    pattern = re.compile(
+        r"(?ms)^PsfO[^\n]*\n([^\n]{3,140}?)\n\s*([!@#$%^&*()0-9१-९]{1,3})\s*$"
+    )
+    entries: list[dict[str, Any]] = []
+    for match in pattern.finditer(raw):
+        raw_title = match.group(1).strip()
+        if raw_title.startswith("kf7") or "ljifoj:t" in raw_title:
+            continue
+        page = _normalize_digits(match.group(2))
+        if not page:
+            continue
+        uni = _preeti_to_unicode(raw_title)
+        title = _english_parenthetical(raw_title) or uni
+        title = re.sub(r"\s+", " ", title).strip()
+        if len(title) < 2:
+            continue
+        entries.append(
+            {
+                "number": len(entries) + 1,
+                "title": title[:200],
+                "page_start": int(page),
+            }
+        )
+    if len(entries) < 3:
+        return []
+    return _finalize_page_ends(entries)
 
 
 def _parse_english_unit_toc(raw: str, *, min_entries: int = 1) -> list[dict[str, Any]]:
@@ -268,6 +340,14 @@ def _parse_toc_entries_from_raw(raw: str) -> list[dict[str, Any]]:
     """Parse CDC-style TOC lines from Preeti or English raw text."""
     entries: list[dict[str, Any]] = []
 
+    cs_units = _parse_computer_unit_toc(raw)
+    if cs_units:
+        return cs_units
+
+    econ_units = _parse_preeti_unit_single_page_toc(raw)
+    if econ_units:
+        return econ_units
+
     # Social Studies uses many "kf7 N" lesson rows — handle before generic patterns.
     if raw.count("kf7") >= 5 or raw.count("पाठ") >= 5:
         social = _parse_social_toc(raw)
@@ -290,7 +370,7 @@ def _parse_toc_entries_from_raw(raw: str) -> list[dict[str, Any]]:
     if entries:
         return _dedupe_chapters(entries)
 
-    if "Table of Contents" in raw or "English 10" in raw:
+    if "Table of Contents" in raw or "English 10" in raw or re.search(r"(?m)^\s*Unit\s+\d", raw):
         en_units = _parse_english_unit_toc(raw)
         if en_units:
             return en_units
@@ -400,8 +480,9 @@ def _finalize_page_ends(entries: list[dict[str, Any]], last_page: int | None = N
 def detect_chapters_from_headings(pages: list[tuple[int, str]]) -> list[dict[str, Any]]:
     found: list[dict[str, Any]] = []
     for page_num, text in pages:
-        for line in text.splitlines():
-            stripped = line.strip()
+        lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+        for i, stripped in enumerate(lines):
+            matched = False
             for pattern in _CHAPTER_PATTERNS:
                 match = pattern.match(stripped)
                 if not match:
@@ -409,14 +490,34 @@ def detect_chapters_from_headings(pages: list[tuple[int, str]]) -> list[dict[str
                 num_raw = str(match.group(1)).translate(_DEV_DIGIT)
                 if not num_raw.isdigit():
                     continue
+                title = match.group(2).strip()[:200]
                 found.append(
                     {
                         "number": int(num_raw),
-                        "title": match.group(2).strip()[:200],
+                        "title": title,
                         "page_start": page_num,
                     }
                 )
+                matched = True
                 break
+            if matched:
+                continue
+            # Computer Science body: "Unit 1" then title on the next line(s)
+            um = re.fullmatch(r"(?i)unit\s+(\d{1,2})", stripped)
+            if um and i + 1 < len(lines):
+                nxt = lines[i + 1]
+                if nxt and not re.fullmatch(r"\d{1,3}", nxt) and not re.fullmatch(r"(?i)unit\s+\d+", nxt):
+                    extra = lines[i + 2] if i + 2 < len(lines) else ""
+                    title = nxt
+                    if extra and extra[0].isalpha() and len(extra.split()) <= 4:
+                        title = f"{nxt} {extra}"
+                    found.append(
+                        {
+                            "number": int(um.group(1)),
+                            "title": title[:200],
+                            "page_start": page_num,
+                        }
+                    )
     return _dedupe_chapters(found) if found else []
 
 
@@ -444,6 +545,8 @@ _KNOWN_PDF_OFFSETS = {
     "NEB_G10_Office_Operations_Accounting_2082.pdf": 4,
     "NEB_G10_Optional_Mathematics_English.pdf": 4,
     "NEB_G10_English_2082.pdf": 8,
+    "NEB_G10_Computer_Science_2082.pdf": 7,
+    "NEB_G10_Economics_2082.pdf": 4,
 }
 
 
@@ -549,8 +652,9 @@ def detect_chapters(pages: list[tuple[int, str]], file_path: Path | None = None)
         toc = _find_toc_page(raw_pages)
         if toc:
             toc_page = toc[0]
+            toc_entries = _parse_computer_unit_toc(toc[1]) or _parse_preeti_unit_single_page_toc(toc[1])
             # Social Studies: concatenate TOC pages so all units are visible at once
-            if toc[1].count("PsfO") >= 3 or toc[1].count("kf7") >= 5:
+            if not toc_entries and (toc[1].count("PsfO") >= 3 or toc[1].count("kf7") >= 5):
                 social_blob = "\n".join(
                     raw for page_num, raw in raw_pages if toc_page <= page_num <= toc_page + 4
                 )
@@ -585,7 +689,7 @@ def detect_chapters(pages: list[tuple[int, str]], file_path: Path | None = None)
             cleaned: list[dict[str, Any]] = []
             for e in toc_entries:
                 title = (e.get("title") or "").strip()
-                if title.startswith("एकाइ") or title.lower().startswith("unit "):
+                if title.startswith("एकाइ") or re.fullmatch(r"(?i)unit\s+\d{1,2}", title):
                     continue
                 if "कक्षा" in title and ":" in title:
                     continue

@@ -100,10 +100,31 @@ SOC_LESSON_EN: dict[str, str] = {
     "सामुदायिक स्वास्थ्य": "Community Health",
 }
 
+# CDC Computer Science Grade 10 (English textbook TOC)
+COMP_EN: dict[int, str] = {
+    1: "Computer Network and Communication",
+    2: "Database Management System",
+    3: "Multimedia",
+    4: "Programming in Python",
+    5: "AI and Contemporary Technologies",
+}
+
+# CDC Economics Grade 10 (English unit names from the Nepali edition)
+ECON_EN: dict[int, str] = {
+    1: "Basic Concept of Economics and Allocation of Resources",
+    2: "Microeconomics",
+    3: "Macroeconomics",
+    4: "Development Economics",
+    5: "Economy of Nepal",
+    6: "Quantitative Method in Economics",
+}
+
 CHAPTER_TITLES_EN: dict[str, dict[int, str]] = {
     "SCI": SCI_EN,
     "ACCOUNT": ACCOUNT_EN,
     "SOC": SOC_UNIT_EN,
+    "COMP": COMP_EN,
+    "ECON": ECON_EN,
 }
 
 
