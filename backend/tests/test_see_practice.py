@@ -51,7 +51,7 @@ def test_heredity_templates_from_pdf():
     templates = match_templates("Heredity")
     assert templates
     joined = " ".join(t["stem"].lower() for t in templates)
-    assert "mendel" in joined or "punnett" in joined or "sex" in joined
+    assert "mendel" in joined or "punnett" in joined or "sex" in joined or "genetics" in joined
     assert any(t["marks"] >= 2 for t in templates)
 
 

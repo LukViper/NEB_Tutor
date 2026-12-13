@@ -362,12 +362,38 @@ def _marks_value(raw: str) -> float:
     return float(sum(parts) or 1)
 
 
+_TITLE_PREFIX_RE = re.compile(
+    r"^(?:[A-Z\u0900-\u097F][\w\u0900-\u097F'’]*(?:\s+[A-Z\u0900-\u097F][\w\u0900-\u097F'’]*){0,8}\s+)"
+    r"(?=(?:The |Which |Give |What |Write |Describe |Differentiate |Why |How |Name |State |Define |A |An |If ))"
+)
+
+
+def _drop_facts_before_first_mark(cut: str) -> str:
+    """Keep Facts out of the first stem; the MCQ line is the last sentence before [1]."""
+    match = _MARK_RE.search(cut)
+    if not match or not re.search(r"(?i)\bFacts\.", cut[: match.start()]):
+        return cut
+    prefix = cut[: match.start()].strip()
+    sentences = re.split(r"(?<=[.।])\s+", prefix)
+    if len(sentences) >= 2:
+        prefix = sentences[-1]
+    return prefix + cut[match.start() :]
+
+
+def _strip_lead_in(stem: str) -> str:
+    stem = re.sub(r"(?is)^(?:\d+\.\d+\s+)?[^\n]{0,80}?\bFacts\.\s*", "", stem)
+    stem = re.sub(r"^(?:\d+\.\d+\s+)+", "", stem)
+    stem = _TITLE_PREFIX_RE.sub("", stem)
+    return _clean_stem(stem)
+
+
 def _parse_section_questions(body: str) -> list[dict[str, Any]]:
     cut = re.split(r"(?i)\bANSWERS\b", body, maxsplit=1)[0]
+    cut = _drop_facts_before_first_mark(cut)
     items: list[dict[str, Any]] = []
     last = 0
     for match in _MARK_RE.finditer(cut):
-        stem = _clean_stem(cut[last : match.start()])
+        stem = _strip_lead_in(cut[last : match.start()])
         last = match.end()
         if len(stem) < 18 or len(stem) > 420:
             continue
@@ -384,23 +410,36 @@ def _parse_section_questions(body: str) -> list[dict[str, Any]]:
     return items
 
 
+def _strip_pdf_noise(text: str) -> str:
+    text = (text or "").replace("\u2010", "-").replace("\u00ad", "")
+    text = re.sub(r"(?m)^QUESTION BANK · GRADE 10.*$", "", text)
+    text = re.sub(r"(?m)^NEBians.*$", "", text)
+    return text
+
+
 @lru_cache(maxsize=1)
-def load_bank_index() -> dict[str, list[dict[str, Any]]]:
-    """unit_key -> list of {heading, stems...} grouped by normalized heading."""
+def load_pdf_pages() -> list[tuple[int, str]]:
     path = question_bank_pdf()
     if not path.exists():
         logger.info("SEE question-bank PDF missing at %s", path)
-        return {}
+        return []
     try:
         import pymupdf
     except ImportError:
-        return {}
-
+        return []
     doc = pymupdf.open(path)
     try:
-        pages = [(i + 1, doc[i].get_text("text") or "") for i in range(len(doc))]
+        return [(i + 1, _strip_pdf_noise(doc[i].get_text("text") or "")) for i in range(len(doc))]
     finally:
         doc.close()
+
+
+@lru_cache(maxsize=1)
+def load_bank_index() -> dict[str, list[dict[str, Any]]]:
+    """unit_key -> list of {heading, stems...} grouped by normalized heading."""
+    pages = load_pdf_pages()
+    if not pages:
+        return {}
 
     headings: list[tuple[int, int, int, str, int]] = []
     page_map: dict[int, str] = {}

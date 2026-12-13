@@ -26,9 +26,9 @@ class Settings(BaseSettings):
     persist_blob_path: str = "neb-tutor/user-state.json"
 
     # App / APK marketing version (keep in sync with repo VERSION + website).
-    app_version: str = "1.0.4"
+    app_version: str = "1.0.5"
     landing_page_url: str = "https://neb-tutor.vercel.app"
-    app_update_notes: str = ""
+    app_update_notes: str = "Revision notes on each topic: key points, formulas, and question-bank Q&A."
 
     # NVIDIA Nemotron (OpenAI-compatible NIM on build.nvidia.com)
     nvidia_api_key: str = ""

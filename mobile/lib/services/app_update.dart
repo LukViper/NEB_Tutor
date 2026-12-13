@@ -48,7 +48,7 @@ Future<String> installedAppVersion() async {
     final info = await PackageInfo.fromPlatform();
     if (info.version.trim().isNotEmpty) return info.version.trim();
   } catch (_) {}
-  return '1.0.4';
+  return '1.0.5';
 }
 
 Future<AppUpdateInfo?> fetchAppUpdate({String? apiBase}) async {

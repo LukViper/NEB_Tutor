@@ -1,7 +1,7 @@
 {
   "name": "neb-tutor-website",
   "private": true,
-  "version": "1.0.4",
+  "version": "1.0.5",
   "description": "NEB Tutor download landing page",
   "scripts": {
     "dev": "python3 -m http.server 5173 --directory .",

@@ -4,8 +4,9 @@ import 'package:provider/provider.dart';
 import '../services/app_state.dart';
 import '../util/subject_filters.dart';
 import '../theme/app_theme.dart';
-import 'tutor_screen.dart';
+import 'notes_screen.dart';
 import 'practice_screen.dart';
+import 'tutor_screen.dart';
 
 class SubjectsScreen extends StatelessWidget {
   const SubjectsScreen({super.key});
@@ -144,6 +145,27 @@ class _ChapterTile extends StatelessWidget {
             ],
           ),
         ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+          child: SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => NotesScreen(
+                      chapterId: chapter['id'] as int,
+                      topicId: firstTopic?['id'] as int?,
+                      title: 'Ch ${chapter['number']}: ${chapter['title_en']}',
+                    ),
+                  ),
+                );
+              },
+              icon: const Icon(Icons.sticky_note_2_outlined, size: 18),
+              label: const Text('Notes — revise this topic'),
+            ),
+          ),
+        ),
         for (final t in topics)
           ListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 28),
@@ -174,9 +196,20 @@ class _ChapterTile extends StatelessWidget {
                       ),
                     ),
                   );
+                } else if (value == 'notes') {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => NotesScreen(
+                        chapterId: chapter['id'] as int,
+                        topicId: t['id'] as int,
+                        title: t['title_en']?.toString(),
+                      ),
+                    ),
+                  );
                 }
               },
               itemBuilder: (_) => const [
+                PopupMenuItem(value: 'notes', child: Text('Revision notes')),
                 PopupMenuItem(value: 'tutor', child: Text('Open tutor')),
                 PopupMenuItem(value: 'practice', child: Text('Practice assessment')),
               ],

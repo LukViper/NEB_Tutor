@@ -51,6 +51,31 @@ class TopicCreate(BaseModel):
     parent_topic_id: int | None = None
 
 
+class RevisionQA(BaseModel):
+    question: str
+    answer: str = ""
+    marks: float = 1.0
+    kind: str = "written"
+
+
+class RevisionNotesOut(BaseModel):
+    subject_code: str
+    subject_name: str
+    chapter_id: int
+    chapter_number: int
+    chapter_title: str
+    topic_id: int | None = None
+    topic_title: str
+    source: str
+    from_question_bank: bool = False
+    exam_shape: str = ""
+    important_topics: list[str] = Field(default_factory=list)
+    important_points: list[str] = Field(default_factory=list)
+    formulas: list[str] = Field(default_factory=list)
+    questions: list[RevisionQA] = Field(default_factory=list)
+    empty_reason: str | None = None
+
+
 class TopicOut(ORMModel):
     id: int
     chapter_id: int

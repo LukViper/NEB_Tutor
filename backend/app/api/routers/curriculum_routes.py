@@ -10,6 +10,7 @@ from app.schemas.common import (
     ChapterOut,
     DocumentOut,
     DocumentVerifyRequest,
+    RevisionNotesOut,
     SubjectCreate,
     SubjectOut,
     SubjectSummary,
@@ -24,6 +25,7 @@ from app.services.curriculum import (
     verify_document,
 )
 from app.services.progress import ensure_default_student, subject_summaries
+from app.services.revision_notes import build_revision_notes
 
 router = APIRouter(tags=["curriculum"])
 
@@ -131,6 +133,22 @@ def get_topic(topic_id: int, db: Session = Depends(get_db)) -> Topic:
     if not topic:
         raise HTTPException(404, "Topic not found")
     return topic
+
+
+@router.get("/chapters/{chapter_id}/notes", response_model=RevisionNotesOut)
+def chapter_notes(chapter_id: int, db: Session = Depends(get_db)) -> dict:
+    try:
+        return build_revision_notes(db, chapter_id=chapter_id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
+
+
+@router.get("/topics/{topic_id}/notes", response_model=RevisionNotesOut)
+def topic_notes(topic_id: int, db: Session = Depends(get_db)) -> dict:
+    try:
+        return build_revision_notes(db, topic_id=topic_id)
+    except ValueError as exc:
+        raise HTTPException(404, str(exc)) from exc
 
 
 @router.get("/documents", response_model=list[DocumentOut])
