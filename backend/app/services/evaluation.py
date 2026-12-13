@@ -30,6 +30,7 @@ from app.services.rag import (
     retrieve_passages,
     to_source_refs,
 )
+from app.services.subject_language import resolve_teaching_language
 
 logger = logging.getLogger(__name__)
 
@@ -151,8 +152,21 @@ async def evaluate_answer(
     improvements: list[str] = []
 
     # Heuristic: very short / incomplete answers
+    from app.models import Subject
+
+    subject = db.get(Subject, assessment.subject_id) if assessment and assessment.subject_id else None
+    eval_language = resolve_teaching_language(
+        subject_code=subject.code if subject else None,
+        user_language="en",
+    )
+    ne_eval = eval_language == "ne"
+
     if len(answer_text.split()) < 8:
-        improvements.append("Answer is brief; include all required textbook points for fuller marks.")
+        improvements.append(
+            "उत्तर छोटो छ; पूर्ण अंकका लागि पाठ्यपुस्तकका सबै मुख्य बुँदाहरू समावेश गर्नुहोस्।"
+            if ne_eval
+            else "Answer is brief; include all required textbook points for fuller marks."
+        )
         score = min(score, round(question.max_marks * (0.5 if question.max_marks <= 1 else 0.4), 1))
 
     model_answer = None
@@ -160,6 +174,13 @@ async def evaluate_answer(
 
     if grounded:
         context = build_context_block(passages[:4])
+        feedback_lang = (
+            "All string values in the JSON (correct_points, missing_points, improvements, model_answer, "
+            "model_answer_rationale) must be written entirely in Nepali (नेपाली), even if the student answered in English."
+            if ne_eval
+            else
+            "All string values in the JSON must be written entirely in English, even if the question or student answer used Nepali."
+        )
         prompt = f"""You evaluate SEE Grade 10 practice answers. Marks are ESTIMATED only — never claim official NEB marks.
 
 QUESTION ({question.max_marks} marks): {question.prompt}
@@ -169,6 +190,8 @@ HEURISTIC_SCORE: {score}
 
 CONTEXT (approved materials only):
 {context}
+
+{feedback_lang}
 
 Respond in JSON with keys:
 estimated_score (number <= {question.max_marks}),
@@ -310,12 +333,31 @@ If CONTEXT cannot support evaluation, set estimated_score to null and missing_po
     )
 
 
-def _question_bank_for_topic(topic: Topic) -> dict[str, list[tuple[str, float, list[str]]]]:
+def _question_bank_for_topic(
+    topic: Topic, *, language: str = "en"
+) -> dict[str, list[tuple[str, float, list[str]]]]:
     """Fallback practice prompts from topic metadata (SAMPLE-safe)."""
     title = topic.title_en
+    ne_label = topic.title_ne or title
     defs = topic.definitions or f"Key ideas about {title}"
     points = extract_expected_points(topic, [])
     label = re.sub(r"\s*[—\-]\s*Overview\s*$", "", title.split("(")[0].strip(), flags=re.I).strip()
+    if language == "ne":
+        easy = [
+            (f"पाठ्यपुस्तकअनुसार «{ne_label}» को परिभाषा लेख्नुहोस्।", 1.0, points[:2] or [defs[:120]]),
+            (f"«{ne_label}» सँग सम्बन्धित पाठ्यपुस्तकका दुई उदाहरण लेख्नुहोस्।", 1.0, points[:2]),
+        ]
+        medium = [
+            (f"«{ne_label}» आफ्नै शब्दमा एक उदाहरणसहित व्याख्या गर्नुहोस्।", 2.0, points[:3] or [defs]),
+            (f"यो अध्यायमा «{ne_label}» किन महत्त्वपूर्ण छ — दुई कारण लेख्नुहोस्।", 2.0, points[:3]),
+            (f"«{ne_label}» बारे SEE उत्तरका अनिवार्य बुँदाहरू लेख्नुहोस्।", 2.0, points[:4]),
+        ]
+        hard = [
+            (f"«{ne_label}» बारे पूर्ण SEE-शैलीको उत्तर लेख्नुहोस् (परिभाषा, मुख्य बुँदा, उदाहरण)।", 4.0, points or [defs]),
+            (f"विद्यार्थीले «{ne_label}» बारे अपूर्ण उत्तर लेखेको छ — पूर्ण अंकयोग्य उत्तर लेख्नुहोस्।", 4.0, points or [defs]),
+            (f"«{ne_label}» सँग सम्बन्धित दुई विचार छुट्याउनुहोस् र सामान्य गल्ती लेख्नुहोस्।", 4.0, points or [defs]),
+        ]
+        return {"easy": easy, "medium": medium, "hard": hard}
     easy = [
         (f"Define {label} as used in the Grade 10 textbook.", 1.0, points[:2] or [defs[:120]]),
         (f"List two textbook examples related to {label}.", 1.0, points[:2]),
@@ -351,6 +393,8 @@ def _snippet_prompt(content: str, max_len: int = 140) -> str:
 def _fallback_bank_from_passages(
     chapter_title: str,
     passages: list[dict],
+    *,
+    language: str = "en",
 ) -> dict[str, list[tuple[str, float, list[str]]]]:
     # Skip exercise-menu / MCQ banner lines that aren't teachable body text
     _skip = re.compile(
@@ -367,7 +411,23 @@ def _fallback_bank_from_passages(
         snippets.append(content)
     clean_title = re.sub(r"\s*[—\-]\s*Overview\s*$", "", chapter_title, flags=re.I).strip()
     if not snippets:
-        # Chapter-level prompts without embedding OCR junk
+        if language == "ne":
+            return {
+                "easy": [
+                    (f"«{clean_title}» को मुख्य विचार पाठ्यपुस्तकअनुसार परिभाषा गर्नुहोस्।", 1.0, [clean_title]),
+                    (f"«{clean_title}» बाट पाठ्यपुस्तकका दुई उदाहरण लेख्नुहोस्।", 1.0, [clean_title]),
+                ],
+                "medium": [
+                    (f"«{clean_title}» बाट एउटा मुख्य अवधारणा उदाहरणसहित व्याख्या गर्नुहोस्।", 2.0, [clean_title]),
+                    (f"«{clean_title}» मा सिकाइएका दुई महत्वपूर्ण बुँदाहरू लेख्नुहोस्।", 2.0, [clean_title]),
+                    (f"«{clean_title}» बाट SEE उत्तरका अनिवार्य बुँदाहरू लेख्नुहोस्।", 2.0, [clean_title]),
+                ],
+                "hard": [
+                    (f"«{clean_title}» बाट पूर्ण SEE-शैलीको उत्तर लेख्नुहोस्।", 4.0, [clean_title]),
+                    (f"«{clean_title}» मा दुई सम्बन्धित विचार छुट्याउनुहोस् र सामान्य गल्ती उल्लेख गर्नुहोस्।", 4.0, [clean_title]),
+                    (f"विद्यार्थीले «{clean_title}» बारे अपूर्ण उत्तर दिएको छ — सुधारिएको उत्तर लेख्नुहोस्।", 4.0, [clean_title]),
+                ],
+            }
         return {
             "easy": [
                 (f"Define the main idea of “{clean_title}” as used in the Grade 10 textbook.", 1.0, [clean_title]),
@@ -405,6 +465,23 @@ def _fallback_bank_from_passages(
     s1 = snippets[min(1, len(snippets) - 1)]
     s2 = snippets[min(2, len(snippets) - 1)]
     s3 = snippets[min(3, len(snippets) - 1)]
+
+    if language == "ne":
+        easy = [
+            (f"«{clean_title}» अनुसार पाठ्यपुस्तकले यसलाई के भन्छ: «{_snippet_prompt(s0)}»? छोटो परिभाषा लेख्नुहोस्।", 1.0, pts(s0)),
+            (f"«{clean_title}» मा «{_snippet_prompt(s1, 100)}» बारे पाठ्यपुस्तकले दिएका दुई तथ्य लेख्नुहोस्।", 1.0, pts(s1)),
+        ]
+        medium = [
+            (f"«{clean_title}» बाट यो विचार उदाहरणसहित व्याख्या गर्नुहोस्: «{_snippet_prompt(s2)}»।", 2.0, pts(s2)),
+            (f"SEE शैलीमा (लगभग २ अंक) किन यो बुँदा महत्वपूर्ण छ भन्नुहोस्: «{_snippet_prompt(s3, 110)}»।", 2.0, pts(s3)),
+            (f"«{_snippet_prompt(s0, 100)}» बारे पाठ्यपुस्तकका अनिवार्य बुँदाहरू लेख्नुहोस्।", 2.0, pts(s0)),
+        ]
+        hard = [
+            (f"«{_snippet_prompt(s0, 90)}» बारे «{clean_title}» बाट पूर्ण SEE उत्तर लेख्नुहोस्।", 4.0, pts(s0)),
+            (f"«{clean_title}» मा दुई विचार तुलना गर्नुहोस्: (१) «{_snippet_prompt(s1, 80)}» (२) «{_snippet_prompt(s2, 80)}»।", 4.0, pts(s1) + pts(s2)),
+            (f"कमजोर उत्तरलाई पूर्ण अंकयोग्य उत्तरमा सुधार गर्नुहोस्: «{_snippet_prompt(s3)}»।", 4.0, pts(s3)),
+        ]
+        return {"easy": easy, "medium": medium, "hard": hard}
 
     easy = [
         (
@@ -461,6 +538,7 @@ async def _llm_chapter_questions(
     subject_name: str | None,
     passages: list[dict],
     config: AssessmentConfig,
+    language: str = "en",
 ) -> list[dict] | None:
     """Ask the model for SEE-style questions answerable only from chapter CONTEXT."""
     if not passages:
@@ -472,13 +550,27 @@ async def _llm_chapter_questions(
         ("hard", config.hard, config.marks_hard),
     ]
     spec = ", ".join(f"{count} {diff} ({marks} marks each)" for diff, count, marks in need if count > 0)
+    if language == "ne":
+        lang_block = (
+            "OUTPUT_LANGUAGE: ne (Nepali / नेपाली) ONLY.\n"
+            "Write every question prompt and every expected_point entirely in Nepali, even if CONTEXT mixes English.\n"
+            "Do not write student-facing questions in English."
+        )
+    else:
+        lang_block = (
+            "OUTPUT_LANGUAGE: en (English) ONLY.\n"
+            "Write every question prompt and every expected_point entirely in English.\n"
+            "If CONTEXT is Nepali, translate ideas into English questions — do not write full questions in Nepali."
+        )
     prompt = f"""Create SEE Grade 10 practice questions STRICTLY from this textbook chapter.
 
 SUBJECT: {subject_name or 'Grade 10'}
 CHAPTER: {chapter_title}
 NEEDED: {spec}
 
-CONTEXT (may be Nepali — write student-facing questions in clear English):
+{lang_block}
+
+CONTEXT (textbook excerpts):
 {context}
 
 Rules:
@@ -486,7 +578,7 @@ Rules:
 - Do NOT ask vague meta questions like "Why is X — Overview important?" or "Explain X — Overview".
 - Ask concrete textbook questions (define, state, explain process, formula, example, distinguish).
 - Cover different pages/ideas from CONTEXT.
-- expected_points must be short answer keys grounded in CONTEXT (English is fine).
+- expected_points must be short answer keys grounded in CONTEXT.
 - Return JSON only:
 {{"questions":[{{"difficulty":"easy|medium|hard","prompt":"...","max_marks":number,"expected_points":["..."]}}]}}
 """
@@ -588,6 +680,10 @@ async def create_assessment(
     subject = db.get(Subject, resolved_subject_id) if resolved_subject_id else None
     chapter_title = (chapter.title_en if chapter else None) or (topic.title_en if topic else "Chapter practice")
     subject_name = subject.name_en if subject else None
+    practice_language = resolve_teaching_language(
+        subject_code=subject.code if subject else None,
+        user_language="en",
+    )
 
     clean_title = re.sub(r"\s*[—\-]\s*Overview\s*$", "", chapter_title, flags=re.I).strip()
     query = (
@@ -628,6 +724,7 @@ async def create_assessment(
         subject_name=subject_name,
         passages=passages,
         config=config,
+        language=practice_language,
     )
     # Drop vague meta prompts if the model still emits them
     if llm_questions:
@@ -658,9 +755,13 @@ async def create_assessment(
 
     # Prefer textbook-passage fallback over generic topic templates
     bank = (
-        _fallback_bank_from_passages(clean_title, passages)
+        _fallback_bank_from_passages(clean_title, passages, language=practice_language)
         if passages
-        else (_question_bank_for_topic(topic) if topic else _fallback_bank_from_passages(clean_title, []))
+        else (
+            _question_bank_for_topic(topic, language=practice_language)
+            if topic
+            else _fallback_bank_from_passages(clean_title, [], language=practice_language)
+        )
     )
 
     by_diff: dict[str, list[dict]] = {"easy": [], "medium": [], "hard": []}

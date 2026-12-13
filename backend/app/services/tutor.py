@@ -28,6 +28,7 @@ from app.services.rag import (
     retrieve_passages,
     to_source_refs,
 )
+from app.services.subject_language import resolve_teaching_language
 
 logger = logging.getLogger(__name__)
 
@@ -45,7 +46,8 @@ Rules:
    story/topic already discussed — do not restart with "could you tell me more?"
 5. Ask at most ONE short check question AFTER the answer, and only when useful. Never reply with only questions.
 6. If CONTEXT is thin, still teach with solid Grade 10 knowledge for the assigned subject/chapter.
-7. Reply in the LANGUAGE field. Default English. Do NOT reply in Nepali unless LANGUAGE is "ne".
+7. Reply ONLY in the LANGUAGE field (en = English only, ne = Nepali only). The student may ask in
+   another language — still reply in the mandated LANGUAGE. Do not mix full sentences in the other language.
 8. Speak like a supportive mentor: clear, encouraging, not robotic. No long textbook dumps.
 """
 
@@ -126,6 +128,13 @@ def _scope_labels(
                 subject = db.get(Subject, chapter.subject_id)
                 subject_name = subject.name_en if subject else None
     return subject_name, chapter_name, topic_name
+
+
+def _subject_code(db: Session, subject_id: int | None) -> str | None:
+    if not subject_id:
+        return None
+    subject = db.get(Subject, subject_id)
+    return subject.code if subject else None
 
 
 def _greeting_reply(
@@ -332,10 +341,6 @@ async def handle_tutor_message(
     topic_id: int | None = None,
     language: str = "en",
 ) -> TutorMessageResponse:
-    # Default teaching language is English; only switch when explicitly Nepali
-    lang = (language or "en").strip().lower()
-    language = "ne" if lang.startswith("ne") else "en"
-
     subject_id, chapter_id, topic_id = _resolve_scope_ids(
         db, subject_id=subject_id, chapter_id=chapter_id, topic_id=topic_id
     )
@@ -356,6 +361,10 @@ async def handle_tutor_message(
 
     subject_name, chapter_name, topic_name = _scope_labels(
         db, subject_id=subject_id, chapter_id=chapter_id, topic_id=topic_id
+    )
+    language = resolve_teaching_language(
+        subject_code=_subject_code(db, subject_id),
+        user_language=language,
     )
 
     turn_count = db.query(ConversationMessage).filter(ConversationMessage.session_id == session.id).count()
@@ -384,11 +393,18 @@ async def handle_tutor_message(
         session.teaching_phase = TeachingPhase.UNDERSTAND.value
         session.last_interaction_at = datetime.utcnow()
         db.commit()
-        follow = (
-            f"What in {chapter_name or subject_name or 'Grade 10'} should we cover?"
-            if (subject_name or chapter_name)
-            else "Which subject should we open from Subjects?"
-        )
+        if language == "ne":
+            follow = (
+                f"{chapter_name or subject_name or 'कक्षा १०'} मा के पढ्न चाहनुहुन्छ?"
+                if (subject_name or chapter_name)
+                else "विषय सूचीबाट कुन विषय खोल्नुहुन्छ?"
+            )
+        else:
+            follow = (
+                f"What in {chapter_name or subject_name or 'Grade 10'} should we cover?"
+                if (subject_name or chapter_name)
+                else "Which subject should we open from Subjects?"
+            )
         return TutorMessageResponse(
             session_id=session.id,
             reply=reply,
@@ -550,11 +566,12 @@ async def handle_tutor_message(
         scope_line += f"\nASSIGNED_TOPIC: {topic_name}"
 
     lang_rule = (
-        "Reply entirely in Nepali (नेपाली). Keep math symbols/formulas as usual."
+        "MANDATORY: Reply entirely in Nepali (नेपाली) for this subject — even if the student wrote in English. "
+        "Keep math symbols/formulas as usual."
         if language == "ne"
         else (
-            "Reply entirely in clear English. CONTEXT may be Nepali — translate ideas into English. "
-            "Do not write the full answer in Nepali. Nepali terms in parentheses are OK once."
+            "MANDATORY: Reply entirely in clear English for this subject — even if the student wrote in Nepali. "
+            "Translate CONTEXT from Nepali into English. Do not write full sentences in Nepali."
         )
     )
     prompt = f"""LANGUAGE: {"ne" if language == "ne" else "en"}

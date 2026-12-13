@@ -1,0 +1,22 @@
+from app.services.subject_language import (
+    resolve_teaching_language,
+    teaching_language_for_subject_code,
+)
+
+
+def test_english_subject_forces_english():
+    assert teaching_language_for_subject_code("ENG") == "en"
+    assert resolve_teaching_language(subject_code="ENG", user_language="ne") == "en"
+
+
+def test_nepali_and_social_force_nepali():
+    assert teaching_language_for_subject_code("NEP") == "ne"
+    assert teaching_language_for_subject_code("SOC") == "ne"
+    assert resolve_teaching_language(subject_code="NEP", user_language="en") == "ne"
+    assert resolve_teaching_language(subject_code="SOC", user_language="en") == "ne"
+
+
+def test_other_subjects_follow_user_preference():
+    assert teaching_language_for_subject_code("SCI") is None
+    assert resolve_teaching_language(subject_code="SCI", user_language="ne") == "ne"
+    assert resolve_teaching_language(subject_code="SCI", user_language="en") == "en"
