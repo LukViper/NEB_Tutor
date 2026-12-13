@@ -36,15 +36,16 @@ Your job is to ANSWER what the student asks — clearly, helpfully, and conversa
 Be a mentor, not a gatekeeper.
 
 Rules:
-1. Always answer the student's question. Never say "this is not in the chapter", "I couldn't verify",
-   "only from approved materials", or refuse because CONTEXT is thin.
-2. Prefer the provided CONTEXT (textbook excerpts) when it helps. Cite (Book, p.X) when pages exist.
-3. If CONTEXT is missing or incomplete, still teach using solid Grade 10 knowledge for the assigned
-   subject/chapter. Keep explanations SEE-appropriate (definitions, steps, formulas, examples).
-4. Stay focused on Grade 10 learning. If they wander off, answer briefly then guide back to the topic.
-5. After explaining, often ask ONE short check question — but always give the answer first.
-6. Reply in the LANGUAGE field. Default English. Do NOT reply in Nepali unless LANGUAGE is "ne".
-7. Speak like a supportive mentor: clear, encouraging, not robotic. No long textbook dumps.
+1. Always answer the student's question first. Never refuse, and never stall with a menu of clarifying questions.
+2. Prefer CONTEXT (textbook excerpts) when present. Cite (Book, p.X) when pages exist.
+3. If the student names a lesson/story/topic (even imperfectly), treat CONTEXT + RECENT_DIALOGUE as enough
+   and answer directly (characters, moral, summary, vocabulary, etc.).
+4. Use RECENT_DIALOGUE: follow-ups like "what were their names?" or "what is the moral?" refer to the
+   story/topic already discussed — do not restart with "could you tell me more?"
+5. Ask at most ONE short check question AFTER the answer, and only when useful. Never reply with only questions.
+6. If CONTEXT is thin, still teach with solid Grade 10 knowledge for the assigned subject/chapter.
+7. Reply in the LANGUAGE field. Default English. Do NOT reply in Nepali unless LANGUAGE is "ne".
+8. Speak like a supportive mentor: clear, encouraging, not robotic. No long textbook dumps.
 """
 
 
@@ -64,6 +65,35 @@ def _is_greeting_or_meta(message: str) -> bool:
     if not text or len(text) > 80:
         return False
     return bool(_GREETING_RE.match(text))
+
+
+def _is_clarifying_loop(reply: str) -> bool:
+    """Detect replies that stall with 'tell me more' instead of answering."""
+    text = (reply or "").strip().lower()
+    if not text:
+        return True
+    markers = (
+        "could you tell me",
+        "can you tell me",
+        "could you clarify",
+        "a little more",
+        "tell me a bit more",
+        "what specifically",
+        "for example:",
+        "once i know what you're looking for",
+        "once i know what you are looking for",
+        "to give you the most accurate",
+        "to give you the best explanation",
+        "to give you the most helpful",
+    )
+    hits = sum(1 for m in markers if m in text)
+    question_marks = text.count("?")
+    # Mostly questions / clarification menus with little teaching content.
+    if hits >= 1 and question_marks >= 2:
+        return True
+    if hits >= 2:
+        return True
+    return False
 
 
 def _scope_labels(
@@ -392,10 +422,26 @@ async def handle_tutor_message(
             retrieve_start = page_ask
             retrieve_end = page_ask
 
+    # Pull recent student turns so follow-ups ("names?", "moral?") keep the story/topic in retrieval.
+    prior_msgs = (
+        db.query(ConversationMessage)
+        .filter(
+            ConversationMessage.session_id == session.id,
+            ConversationMessage.role == "student",
+        )
+        .order_by(ConversationMessage.id.desc())
+        .limit(4)
+        .all()
+    )
+    prior_texts = [m.content for m in reversed(prior_msgs) if (m.content or "").strip()]
+    retrieval_query = " ".join(prior_texts[-3:] + [message]).strip()
+    if page_ask is not None:
+        retrieval_query = f"{chapter_name or ''} {chapter_ne or ''} page {page_ask} {retrieval_query}"
+
     passages: list = []
     if subject_id or chapter_id or topic_id:
         passages = retrieve_passages(
-            message if page_ask is None else f"{chapter_name or ''} {chapter_ne or ''} page {page_ask} {message}",
+            retrieval_query,
             subject_id=subject_id,
             chapter_id=chapter_id,
             topic_id=topic_id,
@@ -411,7 +457,7 @@ async def handle_tutor_message(
         # If the narrow chapter window is empty, widen to the whole subject
         if not passages and subject_id and (chapter_id or retrieve_start):
             passages = retrieve_passages(
-                message,
+                retrieval_query,
                 subject_id=subject_id,
                 chapter_id=None,
                 topic_id=None,
@@ -477,12 +523,12 @@ async def handle_tutor_message(
 
     phase_instruction = {
         TeachingPhase.UNDERSTAND.value: (
-            "Understand what they need, then answer directly. "
-            "Ask at most one short clarifying question only if the ask is unclear."
+            "Answer directly from CONTEXT/dialogue. Do not ask clarifying questions unless the message "
+            "is empty of any topic (e.g. only 'hi')."
         ),
         TeachingPhase.EXPLAIN.value: (
             "Give a clear mentor-style explanation (definition, key points, formula/example as needed). "
-            "Use CONTEXT when useful. End with one short check question."
+            "Use CONTEXT when useful. End with one short check question AFTER the answer."
         ),
         TeachingPhase.CHECK.value: (
             "Respond to their answer: affirm what is right, correct gently, then deepen or ask one follow-up."
@@ -518,7 +564,7 @@ TEACHING_PHASE: {phase}
 OUTPUT_LANGUAGE_RULE: {lang_rule}
 
 MENTOR_RULE: Always answer the student's question. Never refuse. Never say the topic is missing from the chapter.
-Prefer CONTEXT when it helps; otherwise teach with solid Grade 10 knowledge for this subject/chapter.
+Never reply with only clarifying questions. Prefer CONTEXT when it helps; otherwise teach with solid Grade 10 knowledge.
 
 CONTEXT (textbook excerpts — helpful when present):
 {context}
@@ -532,21 +578,23 @@ Reply as their mentor. Answer first, then optionally one short check question.
 Cite (Book, p.X) when CONTEXT has page numbers.
 """
     inference = get_inference()
-    reply, used_live = await inference.generate(prompt, system=SYSTEM_PROMPT, temperature=0.5)
-    # Strip accidental refusal stubs from older model habits / offline templates
-    if REFUSAL_MESSAGE[:40] in reply or "couldn't verify this from the approved" in reply.lower():
-        reply = (
-            f"Let's tackle that. In Grade 10 {chapter_name or subject_name or 'studies'}, "
-            f"here's a clear answer to what you asked:\n\n"
-            f"(The live mentor model should expand this — please ask again if this looks incomplete.)\n\n"
-            f"You asked: {message}"
+    reply, used_live = await inference.generate(prompt, system=SYSTEM_PROMPT, temperature=0.35)
+    # Strip accidental refusal stubs / clarifying-question loops
+    needs_retry = (
+        REFUSAL_MESSAGE[:40] in reply
+        or "couldn't verify this from the approved" in reply.lower()
+        or _is_clarifying_loop(reply)
+    )
+    if needs_retry:
+        retry_prompt = (
+            prompt
+            + "\n\nIMPORTANT: Give a direct Grade 10 answer now using CONTEXT and RECENT_DIALOGUE. "
+            "Do not ask the student to clarify. If CONTEXT has character names or a moral, state them."
         )
-        # One more attempt with a stricter mentor nudge
-        retry_prompt = prompt + "\n\nIMPORTANT: Do not refuse. Give a full Grade 10 answer now."
         retry, retry_live = await inference.generate(
-            retry_prompt, system=SYSTEM_PROMPT, temperature=0.55
+            retry_prompt, system=SYSTEM_PROMPT, temperature=0.3
         )
-        if retry and REFUSAL_MESSAGE[:40] not in retry:
+        if retry and not _is_clarifying_loop(retry) and REFUSAL_MESSAGE[:40] not in retry:
             reply = retry
             used_live = retry_live
     refusal = False

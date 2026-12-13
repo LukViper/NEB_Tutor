@@ -90,6 +90,69 @@ def _filter_verified(results: list[dict[str, Any]], *, verified_only: bool) -> l
     return [r for r in results if not r.get("is_sample")]
 
 
+def _ordered_content_tokens(query: str) -> list[str]:
+    """Distinctive query words in order (for title/story phrase matching)."""
+    stop = {
+        "the", "and", "for", "with", "what", "was", "were", "are", "you", "your",
+        "this", "that", "from", "about", "story", "name", "names", "moral", "of",
+        "two", "can", "how", "why", "who", "when", "where", "does", "did", "have",
+        "english", "science", "math", "maths", "mathematics", "nepali", "grade",
+        "please", "tell", "explain", "mean", "meaning", "character", "characters",
+        "girl", "gurl", "nmae", "naame",
+    }
+    ordered: list[str] = []
+    seen: set[str] = set()
+    for t in re.findall(r"[a-zA-Z\u0900-\u097F]+", (query or "").lower()):
+        if t in stop or len(t) <= 2 or t in seen:
+            continue
+        seen.add(t)
+        ordered.append(t)
+    return ordered
+
+
+def _toc_like_penalty(content: str, page_number: Any) -> float:
+    """Down-rank contents/index chunks that only list unit titles."""
+    page_nums = len(re.findall(r"\b\d{2,3}\b", content))
+    if page_nums >= 8:
+        return 0.22
+    if page_number is None and page_nums >= 4:
+        return 0.28
+    if len(content) > 900 and page_nums >= 5:
+        return 0.35
+    return 1.0
+
+
+def _phrase_proximity_bonus(content: str, tokens: list[str]) -> float:
+    """Boost when query content words appear in order in a short window (titles)."""
+    if len(tokens) < 2:
+        return 0.0
+    positions: list[int] = []
+    cursor = 0
+    for t in tokens:
+        m = re.search(rf"\b{re.escape(t)}\b", content[cursor:])
+        if not m:
+            # Allow non-ordered fallback search from start
+            m = re.search(rf"\b{re.escape(t)}\b", content)
+            if not m:
+                return 0.0
+            positions.append(m.start())
+            cursor = m.end()
+            continue
+        positions.append(cursor + m.start())
+        cursor = cursor + m.end()
+    if len(positions) < 2:
+        return 0.0
+    span = max(positions) - min(positions)
+    in_order = positions == sorted(positions)
+    if in_order and span <= 48:
+        return 0.55
+    if in_order and span <= 100:
+        return 0.35
+    if span <= 80:
+        return 0.15
+    return 0.0
+
+
 def _lexical_fallback(
     query: str,
     *,
@@ -99,8 +162,10 @@ def _lexical_fallback(
 ) -> list[dict[str, Any]]:
     """Keyword overlap search over FAISS metadata when vector scores are weak."""
     store = get_vector_store()
-    q_tokens = _tokenize(query)
-    if not q_tokens or not store.meta:
+    content_tokens = _ordered_content_tokens(query)
+    if not content_tokens:
+        content_tokens = list(_tokenize(query))
+    if not content_tokens or not store.meta:
         return []
     scored: list[dict[str, Any]] = []
     for item in store.meta:
@@ -118,15 +183,75 @@ def _lexical_fallback(
             continue
         if item.get("is_sample"):
             continue
-        content = (item.get("content") or item.get("preview") or "").lower()
-        overlap = sum(1 for t in q_tokens if t in content)
+        raw = item.get("content") or item.get("preview") or ""
+        content = raw.lower()
+        overlap = sum(1 for t in content_tokens if t in content)
         if overlap <= 0:
             continue
+        # Bonus when several distinctive tokens co-occur (story titles / character names).
+        score = overlap / max(len(content_tokens), 1)
+        if overlap >= 2:
+            score += 0.15 * (overlap - 1)
+        score += _phrase_proximity_bonus(content, content_tokens)
+        # Prefer the actual lesson page (title near the start) over TOC listings.
+        head = content[:160]
+        head_hits = sum(1 for t in content_tokens if t in head)
+        if head_hits >= min(2, len(content_tokens)):
+            score += 0.4
+        # Soft-penalize partial title matches (e.g. "little girls" on unrelated grammar pages).
+        if len(content_tokens) >= 3 and overlap < len(content_tokens):
+            score *= 0.45 + 0.55 * (overlap / len(content_tokens))
+        score *= _toc_like_penalty(content, item.get("page_number"))
         row = dict(item)
-        row["score"] = overlap / max(len(q_tokens), 1)
+        row["score"] = min(score, 1.0)
         scored.append(row)
-    scored.sort(key=lambda r: r["score"], reverse=True)
+    scored.sort(key=lambda r: float(r["score"]), reverse=True)
     return scored[:top_k]
+
+
+def _passage_key(row: dict[str, Any]) -> tuple[Any, ...]:
+    return (
+        row.get("chunk_id"),
+        row.get("document_id"),
+        row.get("page_number"),
+        (row.get("content") or "")[:48],
+    )
+
+
+def _merge_vector_and_lexical(
+    vector_hits: list[dict[str, Any]],
+    lexical_hits: list[dict[str, Any]],
+    *,
+    top_k: int,
+) -> list[dict[str, Any]]:
+    """Blend embedding hits with keyword hits.
+
+    Hash embeddings often rank unrelated pages highly; strong lexical matches
+    (story titles, character names) must win for textbook Q&A.
+    """
+    if not vector_hits and not lexical_hits:
+        return []
+    best_lex = max((float(r.get("score") or 0) for r in lexical_hits), default=0.0)
+    # When lexical evidence is solid, lead with it.
+    if best_lex >= 0.34 and lexical_hits:
+        ordered = list(lexical_hits)
+        seen = {_passage_key(r) for r in ordered}
+        for row in vector_hits:
+            key = _passage_key(row)
+            if key in seen:
+                continue
+            ordered.append(row)
+            seen.add(key)
+        return ordered[:top_k]
+    ordered = list(vector_hits)
+    seen = {_passage_key(r) for r in ordered}
+    for row in lexical_hits:
+        key = _passage_key(row)
+        if key in seen:
+            continue
+        ordered.append(row)
+        seen.add(key)
+    return ordered[:top_k]
 
 
 def _chunk_to_passage(chunk: DocumentChunk) -> dict[str, Any]:
@@ -264,6 +389,74 @@ def filter_readable_passages(passages: list[dict[str, Any]]) -> list[dict[str, A
     return cleaned or passages
 
 
+def _include_neighbor_pages(
+    hits: list[dict[str, Any]],
+    *,
+    store: Any,
+    filters: dict[str, Any] | None,
+    verified_only: bool,
+    top_k: int,
+    radius: int = 2,
+) -> list[dict[str, Any]]:
+    """When a strong lesson page hits, pull adjacent pages (story continues)."""
+    if not hits or radius <= 0:
+        return hits
+    # Only expand from strong title/story hits — never from weak keyword noise.
+    seeds: list[dict[str, Any]] = []
+    for h in hits:
+        score = float(h.get("score") or 0)
+        page = h.get("page_number")
+        if score < 0.85 or page is None:
+            continue
+        try:
+            int(page)
+        except (TypeError, ValueError):
+            continue
+        seeds.append(h)
+        if len(seeds) >= 2:
+            break
+    if not seeds:
+        return hits
+    best = float(seeds[0].get("score") or 0)
+    seed_pages = {int(h["page_number"]) for h in seeds}
+    # Prefer following pages (stories continue forward); keep one page back for intros.
+    wanted: set[int] = set()
+    for p in seed_pages:
+        wanted.add(p - 1)
+        for d in range(0, radius + 1):
+            wanted.add(p + d)
+    ordered = list(hits)
+    seen = {_passage_key(r) for r in ordered}
+    for item in store.meta:
+        page = item.get("page_number")
+        if page not in wanted:
+            continue
+        if filters:
+            skip = False
+            for key, value in filters.items():
+                if value is None:
+                    continue
+                if item.get(key) != value:
+                    skip = True
+                    break
+            if skip:
+                continue
+        if verified_only and item.get("verification_status") != DocumentVerification.VERIFIED.value:
+            continue
+        if item.get("is_sample"):
+            continue
+        key = _passage_key(item)
+        if key in seen:
+            continue
+        row = dict(item)
+        # Keep neighbors just under the seed so they stay in the context window.
+        row["score"] = min(best - 0.01, 0.95)
+        ordered.append(row)
+        seen.add(key)
+    ordered.sort(key=lambda r: float(r.get("score") or 0), reverse=True)
+    return ordered[:top_k]
+
+
 def retrieve_passages(
     query: str,
     *,
@@ -309,21 +502,43 @@ def retrieve_passages(
     results: list[dict[str, Any]] = []
     for filters in filter_ladder:
         for qtext in (expanded, query):
-            results = _filter_verified(
-                store.search(qtext, top_k=k, filters=filters or None),
+            vector_hits = _filter_verified(
+                store.search(qtext, top_k=max(k, 8), filters=filters or None),
                 verified_only=verified_only,
             )
-            if results:
-                break
-            results = _lexical_fallback(
-                qtext, top_k=k, filters=filters or None, verified_only=verified_only
+            # Lexical search uses the student's raw wording first so subject/chapter
+            # expansion does not flood scores with "English" / TOC hits.
+            lexical_hits = _lexical_fallback(
+                query, top_k=max(k, 8), filters=filters or None, verified_only=verified_only
             )
+            if qtext != query:
+                extra = _lexical_fallback(
+                    qtext, top_k=max(k, 8), filters=filters or None, verified_only=verified_only
+                )
+                seen = {_passage_key(r) for r in lexical_hits}
+                for row in extra:
+                    key = _passage_key(row)
+                    if key in seen:
+                        continue
+                    lexical_hits.append(row)
+                    seen.add(key)
+                lexical_hits.sort(key=lambda r: float(r.get("score") or 0), reverse=True)
+                lexical_hits = lexical_hits[: max(k, 8)]
+            results = _merge_vector_and_lexical(vector_hits, lexical_hits, top_k=k)
             if results:
                 break
         if results:
             break
 
     results = filter_passages_to_pages(results, page_start=page_start, page_end=page_end)
+    results = _include_neighbor_pages(
+        results,
+        store=store,
+        filters={"subject_id": subject_id} if subject_id else None,
+        verified_only=verified_only,
+        top_k=max(k, 6),
+        radius=2,
+    )
 
     if (not results) and db is not None and (chapter_id or topic_id or subject_id or page_start):
         results = get_db_chunks_for_chapter(
