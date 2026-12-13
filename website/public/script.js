@@ -5,9 +5,19 @@
   const downloadBtn = document.getElementById("download-btn");
   const versionLabel = document.getElementById("app-version");
 
-  const releaseApi = "https://api.github.com/repos/LukViper/NEB_Tutor/releases/latest";
-
   let appVersion = "1.0.5";
+
+  function setLocalDownload(version) {
+    const file = `NEB_Tutor_${version}.apk`;
+    const href = `/downloads/${file}`;
+    if (apkLink) {
+      apkLink.href = href;
+      apkLink.setAttribute("download", file);
+    }
+    if (downloadBtn) downloadBtn.href = "#download";
+    if (apkMeta) apkMeta.textContent = `v${version} · Android APK`;
+    if (versionLabel) versionLabel.textContent = `v${version}`;
+  }
 
   async function loadVersion() {
     try {
@@ -16,52 +26,12 @@
       const data = await res.json();
       if (data?.version) {
         appVersion = String(data.version);
-        if (versionLabel) {
-          versionLabel.textContent = `v${appVersion}`;
-        }
-        if (apkMeta && !apkMeta.dataset.fromRelease) {
-          apkMeta.textContent = `v${appVersion} · Android APK`;
-        }
       }
     } catch {
       /* keep default */
     }
+    setLocalDownload(appVersion);
   }
 
-  async function resolveDownload() {
-    try {
-      const res = await fetch(releaseApi, {
-        headers: { Accept: "application/vnd.github+json" },
-      });
-      if (!res.ok) return;
-      const data = await res.json();
-      const asset = (data.assets || []).find((a) =>
-        /\.apk$/i.test(a.name || "")
-      );
-      if (!asset?.browser_download_url) return;
-      apkLink.href = asset.browser_download_url;
-      apkLink.removeAttribute("download");
-      const tag = data.tag_name || `v${appVersion}`;
-      apkMeta.textContent = `${tag} · ${formatBytes(asset.size)}`;
-      apkMeta.dataset.fromRelease = "1";
-      downloadBtn.href = asset.browser_download_url;
-      if (versionLabel && data.tag_name) {
-        versionLabel.textContent = data.tag_name;
-      }
-    } catch {
-      if (apkNote) {
-        apkNote.hidden = false;
-        apkNote.textContent =
-          "Using the site download link. If it fails, check the GitHub release page.";
-      }
-    }
-  }
-
-  function formatBytes(n) {
-    if (!n) return "~52 MB";
-    const mb = n / (1024 * 1024);
-    return `${mb.toFixed(mb >= 10 ? 0 : 1)} MB`;
-  }
-
-  loadVersion().then(resolveDownload);
+  loadVersion();
 })();

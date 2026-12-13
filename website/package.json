@@ -5,6 +5,6 @@
   "description": "NEB Tutor download landing page",
   "scripts": {
     "dev": "python3 -m http.server 5173 --directory .",
-    "build": "rm -rf dist && mkdir -p dist/downloads && cp index.html styles.css script.js version.json vercel.json logo.png icon.png dist/ && if [ -f downloads/NEB_Tutor.apk ]; then cp downloads/NEB_Tutor.apk dist/downloads/; fi"
+    "build": "rm -rf dist && mkdir -p dist/downloads && cp index.html styles.css script.js version.json vercel.json logo.png icon.png dist/ && for f in downloads/NEB_Tutor*.apk; do [ -f \"$f\" ] && cp \"$f\" dist/downloads/; done"
   }
 }
