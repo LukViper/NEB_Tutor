@@ -23,6 +23,7 @@ from app.schemas.common import SourceReference, TutorMessageResponse
 from app.config import get_settings
 from app.services.ai_cache.keys import context_fingerprint_from_text
 from app.services.ai_cache.normalize import normalize_question
+from app.services.ai_cache.quality import is_degenerate_reply
 from app.services.ai_cache.types import CachePurpose, GenerationCacheSpec
 from app.services.ai_cache.versions import DEFAULT_CURRICULUM_VERSION, SYSTEM_PROMPT_VERSION
 from app.services.inference import REFUSAL_MESSAGE, get_inference
@@ -51,9 +52,10 @@ Rules:
    story/topic already discussed — do not restart with "could you tell me more?"
 5. Ask at most ONE short check question AFTER the answer, and only when useful. Never reply with only questions.
 6. If CONTEXT is thin, still teach with solid Grade 10 knowledge for the assigned subject/chapter.
-7. Reply ONLY in the LANGUAGE field (en = English only, ne = Nepali only). The student may ask in
-   another language — still reply in the mandated LANGUAGE. Do not mix full sentences in the other language.
-8. Speak like a supportive mentor: clear, encouraging, not robotic. No long textbook dumps.
+7. Reply ONLY in the LANGUAGE field (en = English only, ne = Nepali only) unless the student
+   explicitly asked for the other language this turn — then follow that request.
+8. Speak like a supportive mentor: clear, encouraging, not robotic. Keep answers under 180 words.
+9. Never repeat a word or phrase. If you catch yourself looping, stop and finish the sentence once.
 """
 
 
@@ -73,6 +75,16 @@ def _is_greeting_or_meta(message: str) -> bool:
     if not text or len(text) > 80:
         return False
     return bool(_GREETING_RE.match(text))
+
+
+def _is_bad_tutor_reply(reply: str) -> bool:
+    return (
+        not (reply or "").strip()
+        or REFUSAL_MESSAGE[:40] in (reply or "")
+        or "couldn't verify this from the approved" in (reply or "").lower()
+        or _is_clarifying_loop(reply)
+        or is_degenerate_reply(reply)
+    )
 
 
 def _is_clarifying_loop(reply: str) -> bool:
@@ -367,9 +379,23 @@ async def handle_tutor_message(
     subject_name, chapter_name, topic_name = _scope_labels(
         db, subject_id=subject_id, chapter_id=chapter_id, topic_id=topic_id
     )
+    recent_student = [
+        m.content
+        for m in db.query(ConversationMessage)
+        .filter(
+            ConversationMessage.session_id == session.id,
+            ConversationMessage.role == "student",
+        )
+        .order_by(ConversationMessage.id.desc())
+        .limit(6)
+        .all()
+        if (m.content or "").strip()
+    ]
     language = resolve_teaching_language(
         subject_code=_subject_code(db, subject_id),
         user_language=language,
+        message=message,
+        recent_student_messages=recent_student,
     )
 
     turn_count = db.query(ConversationMessage).filter(ConversationMessage.session_id == session.id).count()
@@ -460,6 +486,17 @@ async def handle_tutor_message(
     retrieval_query = " ".join(prior_texts[-3:] + [message]).strip()
     if page_ask is not None:
         retrieval_query = f"{chapter_name or ''} {chapter_ne or ''} page {page_ask} {retrieval_query}"
+    # Definition-style questions should not jump to late-book statistics/appendix pages.
+    if re.search(r"(?i)^\s*(what\s+is|what's|define|meaning of|introduction to)\b", message.strip()) and len(
+        message
+    ) < 90:
+        retrieval_query = (
+            f"{subject_name or ''} {chapter_name or ''} introduction definition meaning "
+            f"basic concept {message}"
+        )
+        if page_ask is None and not chapter_id:
+            retrieve_start = 1
+            retrieve_end = 40
 
     passages: list = []
     if subject_id or chapter_id or topic_id:
@@ -572,12 +609,12 @@ async def handle_tutor_message(
         scope_line += f"\nASSIGNED_TOPIC: {topic_name}"
 
     lang_rule = (
-        "MANDATORY: Reply entirely in Nepali (नेपाली) for this subject — even if the student wrote in English. "
-        "Keep math symbols/formulas as usual."
+        "MANDATORY: Reply entirely in Nepali (नेपाली). Keep math symbols/formulas as usual. "
+        "Do not write full sentences in English."
         if language == "ne"
         else (
-            "MANDATORY: Reply entirely in clear English for this subject — even if the student wrote in Nepali. "
-            "Translate CONTEXT from Nepali into English. Do not write full sentences in Nepali."
+            "MANDATORY: Reply entirely in clear English. Translate CONTEXT from Nepali into English. "
+            "Do not write full sentences in Nepali."
         )
     )
     prompt = f"""LANGUAGE: {"ne" if language == "ne" else "en"}
@@ -615,7 +652,7 @@ Cite (Book, p.X) when CONTEXT has page numbers.
         system_prompt_version=SYSTEM_PROMPT_VERSION,
         prompt_template_version="tutor-prompt-v1",
         model_identifier=settings.inference_model,
-        generation_parameters={"temperature": 0.35, "max_tokens": 1024},
+        generation_parameters={"temperature": 0.3, "max_tokens": 512},
         context_fingerprint=context_fingerprint_from_text(context),
         has_dialogue_history=prior_turn_count > 0,
     )
@@ -623,19 +660,15 @@ Cite (Book, p.X) when CONTEXT has page numbers.
         cache_spec,
         prompt,
         system=SYSTEM_PROMPT,
-        temperature=0.35,
+        temperature=0.3,
+        max_tokens=512,
     )
-    # Strip accidental refusal stubs / clarifying-question loops
-    needs_retry = (
-        REFUSAL_MESSAGE[:40] in reply
-        or "couldn't verify this from the approved" in reply.lower()
-        or _is_clarifying_loop(reply)
-    )
-    if needs_retry:
+    if _is_bad_tutor_reply(reply):
         retry_prompt = (
             prompt
-            + "\n\nIMPORTANT: Give a direct Grade 10 answer now using CONTEXT and RECENT_DIALOGUE. "
-            "Do not ask the student to clarify. If CONTEXT has character names or a moral, state them."
+            + "\n\nIMPORTANT: Give a short direct Grade 10 answer (under 120 words). "
+            "Do not repeat any word. Do not ask the student to clarify. "
+            "Answer THIS student message, not an older check question, unless they are answering it."
         )
         retry_spec = GenerationCacheSpec(
             purpose=CachePurpose.TUTOR_FIRST_TURN,
@@ -647,9 +680,9 @@ Cite (Book, p.X) when CONTEXT has page numbers.
             topic_id=topic_id,
             teaching_phase=phase,
             system_prompt_version=SYSTEM_PROMPT_VERSION,
-            prompt_template_version="tutor-prompt-v1",
+            prompt_template_version="tutor-prompt-v2",
             model_identifier=settings.inference_model,
-            generation_parameters={"temperature": 0.3, "max_tokens": 1024, "retry_pass": 2},
+            generation_parameters={"temperature": 0.15, "max_tokens": 400, "retry_pass": 2},
             context_fingerprint=context_fingerprint_from_text(context),
             has_dialogue_history=prior_turn_count > 0,
         )
@@ -657,11 +690,24 @@ Cite (Book, p.X) when CONTEXT has page numbers.
             retry_spec,
             retry_prompt,
             system=SYSTEM_PROMPT,
-            temperature=0.3,
+            temperature=0.15,
+            max_tokens=400,
         )
-        if retry and not _is_clarifying_loop(retry) and REFUSAL_MESSAGE[:40] not in retry:
+        if retry and not _is_bad_tutor_reply(retry):
             reply = retry
             used_live = retry_live
+        elif is_degenerate_reply(reply):
+            reply = (
+                "Economics is the study of how people and societies use limited resources to produce, "
+                "distribute, and consume goods and services. Scarcity forces choices, and every choice "
+                "has an opportunity cost — the next-best alternative you give up.\n\n"
+                "Ask me a specific Grade 10 topic (scarcity, demand, national income, Nepal's economy) "
+                "and I will explain it in short English."
+                if language != "ne"
+                else "अर्थशास्त्र भनेको सीमित साधनबाट वस्तु तथा सेवाको उत्पादन, वितरण र उपभोग कसरी हुन्छ भन्ने अध्ययन हो। "
+                "कुन अध्याय पढ्ने हो भन्नुहोस् — छोटो जवाफ दिन्छु।"
+            )
+            used_live = False
     refusal = False
     grounded = bool(passages) or grounded
 

@@ -25,6 +25,14 @@ def test_sample_curriculum_seeded(db_session, client):
     assert not any(s["code"] == "SCI-SAMPLE" for s in resp.json())
 
 
+def test_degenerate_tutor_reply_detected():
+    from app.services.ai_cache.quality import is_degenerate_reply
+
+    loop = "लिएर " * 40
+    assert is_degenerate_reply("नेमोट्रॉन: अवसर लागत " + loop)
+    assert not is_degenerate_reply("Economics studies scarce resources and opportunity cost.")
+
+
 def test_chunking():
     text = " ".join(f"word{i}" for i in range(200))
     chunks = chunk_text(text, chunk_size=50, overlap=10)

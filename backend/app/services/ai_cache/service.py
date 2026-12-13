@@ -33,7 +33,10 @@ def _estimate_tokens(text: str) -> int:
 
 
 def _valid_generation(text: str) -> bool:
-    return bool((text or "").strip())
+    from app.services.ai_cache.quality import is_degenerate_reply
+
+    t = (text or "").strip()
+    return bool(t) and not is_degenerate_reply(t)
 
 
 async def get_or_generate(

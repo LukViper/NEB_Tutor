@@ -20,6 +20,20 @@ def test_nepali_and_social_force_nepali():
     assert resolve_teaching_language(subject_code="ECON", user_language="en") == "ne"
 
 
+def test_explicit_english_request_overrides_econ_lock():
+    assert resolve_teaching_language(
+        subject_code="ECON",
+        user_language="ne",
+        message="in english please",
+    ) == "en"
+    assert resolve_teaching_language(
+        subject_code="ECON",
+        user_language="en",
+        message="why is it use for",
+        recent_student_messages=["give answer in english for economic subject"],
+    ) == "en"
+
+
 def test_other_subjects_follow_user_preference():
     assert teaching_language_for_subject_code("SCI") is None
     assert resolve_teaching_language(subject_code="SCI", user_language="ne") == "ne"

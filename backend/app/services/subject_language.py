@@ -2,6 +2,34 @@
 
 from __future__ import annotations
 
+import re
+
+_ENGLISH_REQUEST = re.compile(
+    r"(?i)\b("
+    r"in\s+english(?:\s+please)?"
+    r"|english\s+please"
+    r"|please\s+(?:reply|answer|explain|give(?:\s+the)?\s+answer)\s+in\s+english"
+    r"|give\s+answer\s+in\s+english"
+    r"|answer\s+in\s+english"
+    r"|reply\s+in\s+english"
+    r")\b"
+)
+_NEPALI_REQUEST = re.compile(
+    r"(?i)(\b(in\s+nepali(?:\s+please)?|nepali\s+please|answer\s+in\s+nepali|नेपालीमा)\b|नेपालीमा\s+भन्नु)"
+)
+
+
+def requested_reply_language(message: str | None) -> str | None:
+    """If the student explicitly asks for English or Nepali, honor that turn."""
+    text = (message or "").strip()
+    if not text:
+        return None
+    if _ENGLISH_REQUEST.search(text):
+        return "en"
+    if _NEPALI_REQUEST.search(text):
+        return "ne"
+    return None
+
 
 def teaching_language_for_subject_code(subject_code: str | None) -> str | None:
     """Return mandated reply language for this subject, or None to use student preference."""
@@ -19,8 +47,14 @@ def resolve_teaching_language(
     *,
     subject_code: str | None,
     user_language: str = "en",
+    message: str | None = None,
+    recent_student_messages: list[str] | None = None,
 ) -> str:
-    """Subject mandate wins over settings (English → en only; Nepali/Social → ne only)."""
+    """Explicit student language request wins; else subject mandate; else settings."""
+    for text in [message, *(recent_student_messages or [])]:
+        requested = requested_reply_language(text)
+        if requested:
+            return requested
     mandated = teaching_language_for_subject_code(subject_code)
     if mandated:
         return mandated

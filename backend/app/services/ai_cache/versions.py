@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 # Keep in sync with tutor SYSTEM_PROMPT changes.
-SYSTEM_PROMPT_VERSION = "tutor-v1"
+SYSTEM_PROMPT_VERSION = "tutor-v2"
 
 # Chapter practice question JSON template.
 PRACTICE_PROMPT_TEMPLATE_VERSION = "practice-questions-v1"
