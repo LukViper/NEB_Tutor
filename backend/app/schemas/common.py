@@ -91,6 +91,7 @@ class RevisionNotesOut(BaseModel):
     chapter_title: str
     topic_id: int | None = None
     topic_title: str
+    language: str = "en"
     source: str
     from_question_bank: bool = False
     exam_shape: str = ""

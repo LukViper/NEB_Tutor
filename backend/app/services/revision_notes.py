@@ -26,6 +26,7 @@ from app.services.see_question_bank import (
     paper_code,
     topic_weight,
 )
+from app.services.subject_language import resolve_teaching_language
 
 logger = logging.getLogger(__name__)
 
@@ -299,6 +300,260 @@ _DEFAULT_TYPES = [
     },
 ]
 
+_QUESTION_TYPES_NE: dict[str, list[dict[str, Any]]] = {
+    "SCI": [
+        {
+            "marks": 1,
+            "label": "वस्तुगत / अति छोटो (१ अंक)",
+            "could_ask": "एक तथ्य, एकाइ, परिभाषाको शब्द, वा सही विकल्प छान्नु।",
+            "how_to_solve": [
+                "प्रश्नमा सोधिएको कुरा (एकाइ, नाम, अनुपात, क्रम) रेखांकन गर्नुहोस्।",
+                "पाठ्यपुस्तकको तथ्य वा SI एकाइ नमिलेका विकल्प हटाउनुहोस्।",
+                "एक शब्द, चिन्ह वा अक्षर मात्र लेख्नुहोस्।",
+            ],
+            "lose_marks": ["एकाइ रूपान्तरण नगरी बदल्नु", "दुई विकल्प छान्नु", "MCQ खाली छोड्नु"],
+        },
+        {
+            "marks": 2,
+            "label": "छोटो उत्तर (२ अंक)",
+            "could_ask": "दुई बुँदामा फरक, कारण दिनु, परिभाषा + उदाहरण, दुई उपयोग।",
+            "how_to_solve": [
+                "दुई छुट्टाछुट्टै अंक मिल्ने बुँदा लेख्नुहोस्।",
+                "ढाँचा: कथन → कारण / परिभाषा → उदाहरण।",
+                "फरक सोधिएमा दुई स्पष्ट तुलना जोडी लेख्नुहोस्।",
+            ],
+            "lose_marks": ["एउटै विचारको लामो अनुच्छेद", "परिभाषा बिना उदाहरण", "दुई बुँदा एक अस्पष्ट वाक्यमा मिसाउनु"],
+        },
+        {
+            "marks": 4,
+            "label": "लामो उत्तर (४ अंक)",
+            "could_ask": "प्रक्रिया, पथ, तुलना, व्युत्पत्ति वा लेबल सहित व्याख्या।",
+            "how_to_solve": [
+                "सुरुमा सूत्र / नियम / परिभाषा लेख्नुहोस्।",
+                "चार गन्न मिल्ने चरण वा चार लेबल भाग लेख्नुहोस्।",
+                "अन्त्यमा प्रश्नले मागेको निष्कर्ष वा SI एकाइ लेख्नुहोस्।",
+            ],
+            "lose_marks": [
+                "आवश्यक सूत्र/चित्र छोड्नु",
+                "ठीक विचार तर चरण नदेखाउनु",
+                "SI एकाइ वा अन्तिम उत्तर छुट्नु",
+            ],
+        },
+    ],
+    "MATH": [
+        {
+            "marks": 1,
+            "label": "स्मरण / प्रतिस्थापन (≈१ अंक)",
+            "could_ask": "सूत्र लेख्नु, साधारण मान निकाल्नु, वा बहुभाग प्रश्नको एक खाली।",
+            "how_to_solve": [
+                "अध्यायको सही सूत्र पहिले लेख्नुहोस्।",
+                "संख्या सावधानीपूर्वक राख्नुहोस्; कोष्ठक राख्नुहोस्।",
+                "एकाइ भए अन्तिम उत्तरसँग लेख्नुहोस्।",
+            ],
+            "lose_marks": ["हिसाब ठीक भए पनि सूत्र नलेख्नु", "गलत एकाइ", "प्रतिस्थापनमा अंक गल्ती"],
+        },
+        {
+            "marks": 3,
+            "label": "विधि / कार्य (≈३ अंक)",
+            "could_ask": "अंकगणित, बीजगणित, क्षेत्रफल/आयतन वा छोटो ज्यामिति चरण।",
+            "how_to_solve": [
+                "चरण १: सूत्र / दिइएको तथ्यांक।",
+                "चरण २: एकाइसहित प्रतिस्थापन।",
+                "चरण ३: सरल बनाई स्पष्ट अन्तिम उत्तर।",
+            ],
+            "lose_marks": [
+                "कार्य नदेखाई अन्तिम अंक मात्र",
+                "चक्रीय ब्याजमा अवधि/दर गल्ती",
+                "रु., से.मी² जस्ता एकाइ छुट्नु",
+            ],
+        },
+        {
+            "marks": 4,
+            "label": "उच्च क्षमता / बहुचरण (≈४ अंक)",
+            "could_ask": "जोडिएका भाग, प्रमाण + संख्या, रचना, वा लामो शब्द समस्या।",
+            "how_to_solve": [
+                "दिइएको र खोज्नुपर्ने कुरा लेख्नुहोस्।",
+                "सूत्र/प्रमेय छानी प्रत्येक रूपान्तरण छुट्टै लाइनमा देखाउनुहोस्।",
+                "अन्त्यमा आकार, चिन्ह, एकाइ जाँच्नुहोस्।",
+            ],
+            "lose_marks": [
+                "प्रमाणको कारण वा रचना चरण छोड्नु",
+                "लेबल नभएको चित्र",
+                "बीचको मानमै रोकिनु",
+            ],
+        },
+    ],
+    "OPTMATH": [
+        {
+            "marks": 1,
+            "label": "स्मरण (१ अंक)",
+            "could_ask": "परिभाषा, सूत्र, वा एक हरफको गणना।",
+            "how_to_solve": ["परिभाषा/सूत्र ठीक लेख्नुहोस्", "एक पटक प्रतिस्थापन", "मान बक्स गर्नुहोस्"],
+            "lose_marks": ["अधूरो परिभाषा", "चिन्हको गल्ती"],
+        },
+        {
+            "marks": 2,
+            "label": "छोटो विधि (२ अंक)",
+            "could_ask": "छोटो व्युत्पत्ति, मूल्याङ्कन, वा दुई-लाइन कार्य।",
+            "how_to_solve": ["नियम लेख्नुहोस्", "एक सफा कार्य ब्लकमा लागू गर्नुहोस्"],
+            "lose_marks": ["मार्करले खोज्ने बीचको लाइन छुट्नु"],
+        },
+        {
+            "marks": 3,
+            "label": "पूर्ण विधि (३ अंक)",
+            "could_ask": "मानक ऐच्छिक गणित विधि प्रश्न।",
+            "how_to_solve": [
+                "नियन्त्रक सूत्र / सर्वसमिका लेख्नुहोस्।",
+                "क्रमबद्ध बीजगणित देखाउनुहोस्।",
+                "मागिएको ठ्याक्कै रूपमा निष्कर्ष लेख्नुहोस्।",
+            ],
+            "lose_marks": ["ठीक मान चाहिँदा क्याल्कुलेटर मात्र", "त्रिकोणमितिमा चिन्ह/क्वाड्रन्ट गल्ती"],
+        },
+        {
+            "marks": 4,
+            "label": "लामो / प्रमाण (४ अंक)",
+            "could_ask": "प्रमाण, दुई-त्रिभुज समस्या, वा जोडिएको लामो प्रश्न।",
+            "how_to_solve": [
+                "के प्रमाणित/खोज्ने हो लेख्नुहोस्।",
+                "नामसहित प्रमेय र कारण लेख्नुहोस्।",
+                "∴ सहित प्रमाणित कथनले टुङ्ग्याउनुहोस्।",
+            ],
+            "lose_marks": ["कारण बिना प्रमाण", "प्रमाणमा प्रयोग हुने चिह्न बिनाको चित्र"],
+        },
+    ],
+    "SOC": [
+        {
+            "marks": 1,
+            "label": "अति छोटो (१ अंक)",
+            "could_ask": "एक तथ्य, वर्ष, नाम, वा परिभाषा शब्द।",
+            "how_to_solve": ["एक स्पष्ट वाक्य वा पदमा उत्तर दिनुहोस्"],
+            "lose_marks": ["अनावश्यक लामो लेखाइ"],
+        },
+        {
+            "marks": 5,
+            "label": "छोटो (५ अंक)",
+            "could_ask": "करिब पाँच बुँदामा व्याख्या।",
+            "how_to_solve": ["१–५ नम्बर बुँदा", "एक बुँदा एक विचार", "उपयुक्त ठाउँमा छोटो उदाहरण"],
+            "lose_marks": ["चारभन्दा कम बलियो बुँदा", "एउटै विचार दोहोर्याउनु"],
+        },
+        {
+            "marks": 8,
+            "label": "लामो (८ अंक)",
+            "could_ask": "संरचित निबन्ध: अर्थ, कारण, प्रभाव, उपाय।",
+            "how_to_solve": [
+                "शीर्षक: परिचय → मुख्य बुँदा → निष्कर्ष।",
+                "नेपालसम्बन्धी एकाइमा नेपाल सन्दर्भ उदाहरण राख्नुहोस्।",
+            ],
+            "lose_marks": ["संरचना नहुनु", "सूची मात्र, व्याख्या नहुनु"],
+        },
+    ],
+    "COMP": [
+        {
+            "marks": 1,
+            "label": "MCQ (१ अंक)",
+            "could_ask": "शब्द, छोटो कोडको आउटपुट, वा सञ्जाल तथ्य।",
+            "how_to_solve": ["प्रोग्राम MCQ भए लाइनअनुसार ट्रेस गर्नुहोस्"],
+            "lose_marks": ["ट्रेस नगरी अनुमान"],
+        },
+        {
+            "marks": 2,
+            "label": "छोटो (२ अंक)",
+            "could_ask": "दुई फरक, परिभाषा + उदाहरण, दुई उपकरण नाम।",
+            "how_to_solve": ["दुई छुट्टाछुट्टै बुँदा वा फरकको तालिका"],
+            "lose_marks": ["एक अस्पष्ट अनुच्छेद"],
+        },
+        {
+            "marks": 4,
+            "label": "लामो (४ अंक)",
+            "could_ask": "प्रोग्राम, SQL, वा चार तत्व भएको परिदृश्य।",
+            "how_to_solve": [
+                "प्रश्नले मागेका चार कुरा सूची बनाउनुहोस्।",
+                "कोडमा चल्ने सिन्ट्याक्स र छोटो उद्देश्य लेख्नुहोस्।",
+            ],
+            "lose_marks": ["सिन्ट्याक्स माग्दा स्यूडोकोड मात्र", "चार भागमध्ये एक छुट्नु"],
+        },
+    ],
+}
+
+_SOLUTION_WORKFLOWS_NE: dict[str, dict[str, Any]] = {
+    "SCI": {
+        "title": "विज्ञान उत्तर लेख्ने क्रम (मार्करले अंक दिने शैली)",
+        "steps": [
+            "आदेश शब्द रेखांकन: परिभाषा / कारण / फरक / वर्णन / गणना।",
+            "गणना: सूत्र → एकाइसहित प्रतिस्थापन → हिसाब → अन्तिम उत्तर + SI एकाइ।",
+            "२ अंक कारण: एउटा वाक्यमा कारण, अर्कोमा प्रभाव/नतिजा।",
+            "४ अंक प्रक्रिया: चार चरण नम्बर गर्नुहोस् वा चित्रमा चार अंक मिल्ने लेबल।",
+            "प्रश्न फेरि पढी सबै भाग उत्तर भएको टिक गर्नुहोस्।",
+        ],
+        "lose_marks": [
+            "ठीक विज्ञान तर संरचना नहुनु",
+            "चित्र/लेबल मागेको ठाउँमा नहुनु",
+            "गलत वा छुटेको एकाइ (Pa, J, °C, N, …)",
+            "फरक प्रश्नमा मिसिएको अनुच्छेद",
+        ],
+    },
+    "MATH": {
+        "title": "गणित समाधान लेख्ने क्रम",
+        "steps": [
+            "दिइएको / खोज्नुपर्ने छोटकरीमा लेख्नुहोस्।",
+            "सूत्र वा प्रमेय छुट्टै लाइनमा लेख्नुहोस्।",
+            "संख्या राख्नुहोस्; एक लाइनमा एक कार्य।",
+            "सरल बनाई एकाइसहित अन्तिम उत्तर बक्स गर्नुहोस्।",
+            "उत्तरको आकार मिल्छ कि छिटो जाँच्नुहोस्।",
+        ],
+        "lose_marks": [
+            "विधि बिना अन्तिम उत्तर मात्र",
+            "सूत्र नै नलेख्नु",
+            "पैसा, क्षेत्रफल, आयतन, ब्याजमा एकाइ छुट्नु",
+            "चक्रीय ब्याज/जनसंख्या/मूल्यह्रासमा n वा r गल्ती",
+            "आवश्यक भेन चित्रमा क्षेत्र लेबल नहुनु",
+        ],
+    },
+    "OPTMATH": {
+        "title": "ऐच्छिक गणित समाधान लेख्ने क्रम",
+        "steps": [
+            "प्रयोग गर्ने औजार नाम दिनुहोस् (सर्वसमिका, म्याट्रिक्स नियम, भेक्टर सूत्र, …)।",
+            "हरेक बीचको लाइन देखाई लागू गर्नुहोस्।",
+            "सीमा/सर्त लेख्नुहोस् (डोमेन, निर्धारक ≠ ०, निरन्तरता, …)।",
+            "मागिएको ठ्याक्कै रूपमा निष्कर्ष लेख्नुहोस्।",
+        ],
+        "lose_marks": [
+            "बीचका बीजगणित लाइन छोड्नु",
+            "त्रिकोणमितिमा चिन्ह/क्वाड्रन्ट गल्ती",
+            "प्रत्येक चरणको कारण बिना प्रमाण",
+            "ठीक surd/भिन्न चाहिँदा दशमलव मात्र",
+        ],
+    },
+}
+
+_DEFAULT_TYPES_NE = [
+    {
+        "marks": 1,
+        "label": "१ अंक स्मरण",
+        "could_ask": "छोटो तथ्य वा परिभाषा।",
+        "how_to_solve": ["एक स्पष्ट वाक्य वा पदमा उत्तर"],
+        "lose_marks": ["अस्पष्ट शब्द"],
+    },
+    {
+        "marks": 2,
+        "label": "२ अंक छोटो",
+        "could_ask": "दुई बुँदा वा परिभाषा + उदाहरण।",
+        "how_to_solve": ["दुई नम्बर बुँदा लेख्नुहोस्"],
+        "lose_marks": ["एउटा मात्र बुँदा"],
+    },
+    {
+        "marks": 4,
+        "label": "४ अंक लामो",
+        "could_ask": "संरचित लामो उत्तर।",
+        "how_to_solve": ["चार अंक मिल्ने चरण वा संरचित अनुच्छेद"],
+        "lose_marks": ["संरचना नहुनु"],
+    },
+]
+
+
+def _lang_key(language: str | None) -> str:
+    return "ne" if (language or "").strip().lower().startswith("ne") else "en"
+
 
 def _ok_heading(title: str) -> bool:
     t = title.strip()
@@ -569,25 +824,47 @@ def _textbook_extras(db: Session, chapter: Chapter, topic: Topic | None) -> tupl
     return points, formulas
 
 
-def _closest_type(code: str, marks: float) -> dict[str, Any]:
-    types = _QUESTION_TYPES.get(code) or _DEFAULT_TYPES
+def _types_table(code: str, language: str) -> list[dict[str, Any]]:
+    if _lang_key(language) == "ne":
+        return _QUESTION_TYPES_NE.get(code) or _DEFAULT_TYPES_NE
+    return _QUESTION_TYPES.get(code) or _DEFAULT_TYPES
+
+
+def _closest_type(code: str, marks: float, language: str = "en") -> dict[str, Any]:
+    types = _types_table(code, language)
     return min(types, key=lambda t: abs(float(t["marks"]) - float(marks)))
 
 
-def _enrich_qa(code: str, items: list[dict[str, Any]], chapter_title: str) -> list[dict[str, Any]]:
+def _enrich_qa(
+    code: str,
+    items: list[dict[str, Any]],
+    chapter_title: str,
+    *,
+    language: str = "en",
+) -> list[dict[str, Any]]:
+    ne = _lang_key(language) == "ne"
     out: list[dict[str, Any]] = []
     for item in items:
         marks = float(item.get("marks") or 1)
-        tip = _closest_type(code, marks)
+        tip = _closest_type(code, marks, language)
         steps = list(tip.get("how_to_solve") or [])
         answer = (item.get("answer") or "").strip()
         if answer and marks >= 2:
-            steps = steps + [f"Model answer cue: {answer[:220]}{'…' if len(answer) > 220 else ''}"]
-        ask_prompt = (
-            f"In {chapter_title}, this is a {int(marks) if marks == int(marks) else marks}-mark SEE-style question:\n"
-            f"{item.get('question')}\n"
-            "Explain what the question is asking, then show how to write a full-mark answer step by step."
-        )
+            cue = "नमूना उत्तर संकेत" if ne else "Model answer cue"
+            steps = steps + [f"{cue}: {answer[:220]}{'…' if len(answer) > 220 else ''}"]
+        mark_txt = int(marks) if marks == int(marks) else marks
+        if ne:
+            ask_prompt = (
+                f"{chapter_title} मा यो {mark_txt} अंकको SEE शैलीको प्रश्न हो:\n"
+                f"{item.get('question')}\n"
+                "प्रश्नले के मागेको हो बुझाउनुहोस्, अनि पूर्ण अंक आउने उत्तर चरणबद्ध देखाउनुहोस्। नेपालीमा उत्तर दिनुहोस्।"
+            )
+        else:
+            ask_prompt = (
+                f"In {chapter_title}, this is a {mark_txt}-mark SEE-style question:\n"
+                f"{item.get('question')}\n"
+                "Explain what the question is asking, then show how to write a full-mark answer step by step."
+            )
         out.append(
             {
                 **item,
@@ -600,8 +877,8 @@ def _enrich_qa(code: str, items: list[dict[str, Any]], chapter_title: str) -> li
     return out
 
 
-def _question_types_for(code: str) -> list[dict[str, Any]]:
-    types = _QUESTION_TYPES.get(code) or _DEFAULT_TYPES
+def _question_types_for(code: str, language: str = "en") -> list[dict[str, Any]]:
+    types = _types_table(code, language)
     return [
         {
             "marks": t["marks"],
@@ -614,8 +891,9 @@ def _question_types_for(code: str) -> list[dict[str, Any]]:
     ]
 
 
-def _workflow_for(code: str) -> dict[str, Any] | None:
-    flow = _SOLUTION_WORKFLOWS.get(code)
+def _workflow_for(code: str, language: str = "en") -> dict[str, Any] | None:
+    table = _SOLUTION_WORKFLOWS_NE if _lang_key(language) == "ne" else _SOLUTION_WORKFLOWS
+    flow = table.get(code)
     if not flow:
         return None
     return {
@@ -625,19 +903,83 @@ def _workflow_for(code: str) -> dict[str, Any] | None:
     }
 
 
-def _points_with_prompts(points: list[str], chapter_title: str) -> list[dict[str, str]]:
+def _points_with_prompts(
+    points: list[str],
+    chapter_title: str,
+    *,
+    language: str = "en",
+) -> list[dict[str, str]]:
+    ne = _lang_key(language) == "ne"
     out: list[dict[str, str]] = []
     for p in points:
-        out.append(
-            {
-                "text": p,
-                "ask_meaning": f"In the chapter {chapter_title}, what does this point mean in simple Grade 10 language?\n\n{p}",
-                "ask_how_to_write": (
-                    f"In {chapter_title}, how should I write this idea in an SEE answer to get full marks?\n\n{p}"
-                ),
-            }
-        )
+        if ne:
+            out.append(
+                {
+                    "text": p,
+                    "ask_meaning": (
+                        f"{chapter_title} अध्यायमा यो बुँदाको अर्थ कक्षा १० स्तरको सजिलो नेपालीमा बुझाउनुहोस्।\n\n{p}"
+                    ),
+                    "ask_how_to_write": (
+                        f"{chapter_title} मा SEE उत्तरमा पूर्ण अंक आउने गरी यो विचार कसरी लेख्ने हो "
+                        f"नमूनासहित देखाउनुहोस्। नेपालीमा लेख्नुहोस्।\n\n{p}"
+                    ),
+                }
+            )
+        else:
+            out.append(
+                {
+                    "text": p,
+                    "ask_meaning": (
+                        f"In the chapter {chapter_title}, what does this point mean in simple Grade 10 language?\n\n{p}"
+                    ),
+                    "ask_how_to_write": (
+                        f"In {chapter_title}, how should I write this idea in an SEE answer to get full marks?\n\n{p}"
+                    ),
+                }
+            )
     return out
+
+
+def _pick_title(en: str | None, ne: str | None, language: str) -> str:
+    if _lang_key(language) == "ne" and (ne or "").strip():
+        return ne.strip()
+    return (en or ne or "").strip()
+
+
+def _exam_shape_text(
+    *,
+    code: str,
+    subject_code: str,
+    chapter_title: str,
+    weight: dict[str, Any] | None,
+    language: str,
+) -> str:
+    if _lang_key(language) != "ne":
+        bits = [grid_summary(subject_code, chapter_title)]
+        if weight and weight.get("marks"):
+            bits.append(
+                f"This topic/area carries about {weight['marks']} of {weight['paper_total']} marks "
+                f"on the written paper ({weight['shape']})."
+            )
+        return "\n".join(bits)
+
+    paper = SEE_PAPERS.get(code, SEE_PAPERS["GENERIC"])
+    lines = [
+        f"SEE {code} लिखित परीक्षा: {paper.get('external_marks', 75)} अंक"
+        + (f", {paper.get('minutes')} मिनेट" if paper.get("minutes") else "")
+        + "।"
+    ]
+    for g in paper.get("groups") or []:
+        each = f" × {g['marks_each']}" if g.get("marks_each") else ""
+        lines.append(f"  समूह {g['code']}: {g['count']} {g['kind']}{each} = {g['total']}")
+    if weight and weight.get("marks"):
+        lines.append(
+            f"यो विषय/क्षेत्र लिखित पत्रमा करिब {weight['marks']} / {weight['paper_total']} अंक बोक्छ "
+            f"({weight['shape']})।"
+        )
+    elif paper.get("item_hint"):
+        lines.append(str(paper["item_hint"]))
+    return "\n".join(lines)
 
 
 def build_revision_notes(
@@ -645,6 +987,7 @@ def build_revision_notes(
     *,
     chapter_id: int | None = None,
     topic_id: int | None = None,
+    language: str | None = None,
 ) -> dict[str, Any]:
     topic: Topic | None = None
     chapter: Chapter | None = None
@@ -673,6 +1016,16 @@ def build_revision_notes(
 
     subject = chapter.subject
     code = paper_code(subject.code)
+    lang = resolve_teaching_language(subject_code=subject.code, user_language=language or "en")
+    ne = _lang_key(lang) == "ne"
+    chapter_title = _pick_title(chapter.title_en, chapter.title_ne, lang)
+    topic_title = (
+        _pick_title(topic.title_en, topic.title_ne, lang)
+        if topic
+        else chapter_title
+    )
+    subject_name = _pick_title(subject.name_en, subject.name_ne, lang)
+
     extra = [chapter.title_ne or "", topic.title_en if topic else "", topic.title_ne if topic else ""]
     extra = [t for t in extra if t]
     blocks = match_revision_blocks(chapter.title_en, topic.title_en if topic else None, extra_titles=extra)
@@ -690,59 +1043,90 @@ def build_revision_notes(
         if f.lower() not in {x.lower() for x in formulas}:
             formulas.append(f)
 
-    if not topics and (chapter.title_en or "").strip():
-        topics = [chapter.title_en]
-        if topic and topic.title_en and _norm(topic.title_en) != _norm(chapter.title_en):
-            topics.append(topic.title_en)
+    if not topics and chapter_title:
+        topics = [chapter_title]
+        if topic and topic_title and _norm(topic_title) != _norm(chapter_title):
+            topics.append(topic_title)
+    elif ne and chapter.title_ne:
+        # Prefer Nepali chapter title at the top of the topic list when available.
+        topics = [chapter.title_ne] + [t for t in topics if _norm(t) != _norm(chapter.title_ne)]
 
     weight = topic_weight(subject.code, chapter.title_en)
     paper = SEE_PAPERS.get(code, SEE_PAPERS["GENERIC"])
-    exam_bits = [grid_summary(subject.code, chapter.title_en)]
     topic_marks = weight.get("marks") if weight else None
-    if topic_marks:
-        exam_bits.append(
-            f"This topic/area carries about {topic_marks} of {weight['paper_total']} marks on the written paper ({weight['shape']})."
-        )
+    exam_shape = _exam_shape_text(
+        code=code,
+        subject_code=subject.code,
+        chapter_title=chapter.title_en,
+        weight=weight,
+        language=lang,
+    )
 
-    questions = _enrich_qa(code, merged["qa"][:14], chapter.title_en)
-    workflow = _workflow_for(code)
-    q_types = _question_types_for(code)
+    questions = _enrich_qa(code, merged["qa"][:14], chapter_title, language=lang)
+    workflow = _workflow_for(code, lang)
+    q_types = _question_types_for(code, lang)
+
+    if ne:
+        source = (
+            "कक्षा १० प्रश्न बैंक (NEBians, संस्करण १.० · २०८२) — अध्ययन सहयोगी सामग्री; "
+            "आधिकारिक CDC/NEB प्रश्नपत्र होइन।"
+        )
+        if code in {"ECON", "ACCOUNT"}:
+            empty = (
+                "यो विषय कक्षा १० प्रश्न बैंक PDF मा छैन। "
+                "अहिलेका लागि CDC पाठ्यपुस्तकसँग Tutor र Practice प्रयोग गर्नुहोस्।"
+            )
+        else:
+            empty = "यो विषयका लागि अहिले मिल्दो पुनरावृत्ति प्याक छैन।"
+        tutor_hints = {
+            "ask_topic": (
+                f"{chapter_title} का महत्वपूर्ण SEE बुँदा र अंक कसरी दिइन्छ भनेर नेपालीमा सिकाउनुहोस्।"
+            ),
+            "ask_workflow": (
+                f"{subject_name} को {chapter_title} मा पूर्ण अंक आउने उत्तर चरणबद्ध देखाउनुहोस् "
+                f"र विद्यार्थीले प्रायः कहाँ अंक गुमाउँछन् भन्नुहोस्। नेपालीमा लेख्नुहोस्।"
+            ),
+        }
+    else:
+        source = _SOURCE
+        if code in {"ECON", "ACCOUNT"}:
+            empty = (
+                "This subject is not covered in the Grade 10 question-bank PDF. "
+                "Use Tutor and Practice with the CDC textbook for now."
+            )
+        else:
+            empty = "No matching revision pack yet for this topic."
+        tutor_hints = {
+            "ask_topic": f"Teach me the important SEE points for {chapter_title} and how marks are awarded.",
+            "ask_workflow": (
+                f"Show me the step-by-step way to write full-mark answers for {chapter_title} "
+                f"in {subject_name}, and where students usually lose marks."
+            ),
+        }
 
     from_bank = bool(blocks)
     return {
         "subject_id": subject.id,
         "subject_code": code,
-        "subject_name": subject.name_en,
+        "subject_name": subject_name,
         "chapter_id": chapter.id,
         "chapter_number": chapter.number,
-        "chapter_title": chapter.title_en,
+        "chapter_title": chapter_title,
         "topic_id": topic.id if topic else None,
-        "topic_title": topic.title_en if topic else chapter.title_en,
-        "source": _SOURCE,
+        "topic_title": topic_title,
+        "language": lang,
+        "source": source,
         "from_question_bank": from_bank,
-        "exam_shape": "\n".join(exam_bits),
+        "exam_shape": exam_shape,
         "topic_marks": topic_marks,
         "paper_total": paper.get("external_marks"),
-        "important_topics": topics[:12] or [chapter.title_en],
+        "important_topics": topics[:12] or [chapter_title],
         "important_points": points[:12],
-        "point_cards": _points_with_prompts(points[:12], chapter.title_en),
+        "point_cards": _points_with_prompts(points[:12], chapter_title, language=lang),
         "formulas": formulas[:12],
         "question_types": q_types,
         "solution_workflow": workflow,
         "questions": questions,
-        "tutor_hints": {
-            "ask_topic": f"Teach me the important SEE points for {chapter.title_en} and how marks are awarded.",
-            "ask_workflow": (
-                f"Show me the step-by-step way to write full-mark answers for {chapter.title_en} "
-                f"in {subject.name_en}, and where students usually lose marks."
-            ),
-        },
-        "empty_reason": None
-        if (points or formulas or questions or workflow)
-        else (
-            "This subject is not covered in the Grade 10 question-bank PDF. "
-            "Use Tutor and Practice with the CDC textbook for now."
-            if code in {"ECON", "ACCOUNT"}
-            else "No matching revision pack yet for this topic."
-        ),
+        "tutor_hints": tutor_hints,
+        "empty_reason": None if (points or formulas or questions or workflow) else empty,
     }

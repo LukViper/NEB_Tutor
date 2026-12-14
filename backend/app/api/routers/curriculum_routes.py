@@ -136,17 +136,25 @@ def get_topic(topic_id: int, db: Session = Depends(get_db)) -> Topic:
 
 
 @router.get("/chapters/{chapter_id}/notes", response_model=RevisionNotesOut)
-def chapter_notes(chapter_id: int, db: Session = Depends(get_db)) -> dict:
+def chapter_notes(
+    chapter_id: int,
+    language: str = "en",
+    db: Session = Depends(get_db),
+) -> dict:
     try:
-        return build_revision_notes(db, chapter_id=chapter_id)
+        return build_revision_notes(db, chapter_id=chapter_id, language=language)
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc
 
 
 @router.get("/topics/{topic_id}/notes", response_model=RevisionNotesOut)
-def topic_notes(topic_id: int, db: Session = Depends(get_db)) -> dict:
+def topic_notes(
+    topic_id: int,
+    language: str = "en",
+    db: Session = Depends(get_db),
+) -> dict:
     try:
-        return build_revision_notes(db, topic_id=topic_id)
+        return build_revision_notes(db, topic_id=topic_id, language=language)
     except ValueError as exc:
         raise HTTPException(404, str(exc)) from exc
 

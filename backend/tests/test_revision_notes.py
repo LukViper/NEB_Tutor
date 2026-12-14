@@ -85,3 +85,24 @@ def test_math_notes_include_solution_workflow(db_session, client):
     assert data["solution_workflow"]
     assert any("formula" in s.lower() for s in data["solution_workflow"]["steps"])
     assert data["question_types"]
+
+
+def test_notes_respect_language_query(db_session, client):
+    sci = db_session.query(Subject).filter(Subject.code == "SCI-SAMPLE").one()
+    chapter = Chapter(
+        subject_id=sci.id,
+        number=98,
+        title_en="Heat",
+        title_ne="ताप",
+        sort_order=98,
+    )
+    db_session.add(chapter)
+    db_session.commit()
+    en = client.get(f"/api/chapters/{chapter.id}/notes", params={"language": "en"}).json()
+    ne = client.get(f"/api/chapters/{chapter.id}/notes", params={"language": "ne"}).json()
+    assert en["language"] == "en"
+    assert ne["language"] == "ne"
+    assert ne["chapter_title"] == "ताप"
+    assert "क्रम" in (ne.get("solution_workflow") or {}).get("title", "")
+    assert any("अंक" in (t.get("label") or "") for t in ne.get("question_types") or [])
+    assert "नेपाली" in (ne.get("tutor_hints") or {}).get("ask_topic", "")
